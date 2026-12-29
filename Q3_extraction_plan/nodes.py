@@ -97,7 +97,7 @@ FOCUS_PROMPT = (
     "You are analyzing a drone image of an emergency scene. The responder wants to "
     "focus on this person/target: \"{expr}\". Return ONE bounding box for it as "
     "[ymin, xmin, ymax, xmax] normalized 0-1000. Respond ONLY with valid JSON, no "
-    'markdown:\n{{"box_2d": [ymin, xmin, ymax, xmax]}}'
+    'markdown:\n{"box_2d": [ymin, xmin, ymax, xmax]}'
 )
 
 _client = None
