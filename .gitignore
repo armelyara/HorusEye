@@ -24,6 +24,12 @@ rq1_dataset/refcoco/refer/
 *.pkl
 *.pth
 
+# Model weights / training checkpoints (local only, >100 MB GitHub limit)
+*.safetensors
+*.pt
+*.bin
+**/checkpoint-*/
+
 # IDE
 .vscode/
 .idea/
