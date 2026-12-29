@@ -8,10 +8,20 @@ const vstate = $("vstate"), cstate = $("cstate"), statustx = $("statustx");
 
 let MODEL = "gemini";
 const FRAME = "emerg.jpg";    // the current frame fed to HorusEye (Horus_dev-relative)
-let QWEN_URL = "";            // filled from /config; if set, the mic uses Whisper (better French)
+let QWEN_URL = "";            // filled from /config; if the server is healthy, the mic uses Whisper (better French)
+let WHISPER_OK = false;       // true only when the Qwen GPU server actually answers /health
 
-// Which backend has a GPU server (for Whisper): discovered from server.py /config.
-fetch("/config").then((r) => r.json()).then((c) => { QWEN_URL = c.qwen_url || ""; }).catch(() => {});
+// Discover the Qwen GPU server and CHECK it is reachable, so the mic only uses
+// Whisper when it really works and otherwise falls back to browser recognition.
+fetch("/config").then((r) => r.json()).then(async (c) => {
+  QWEN_URL = c.qwen_url || "";
+  if (!QWEN_URL) return;
+  try {
+    const h = await fetch(QWEN_URL.replace(/\/$/, "") + "/health", { signal: AbortSignal.timeout(4000) });
+    const j = await h.json();
+    WHISPER_OK = !!(j && j.ok);
+  } catch (e) { WHISPER_OK = false; }
+}).catch(() => {});
 
 // ---- clocks ----
 const t0 = Date.now();
@@ -166,7 +176,11 @@ async function startWhisper() {
       vstate.textContent = "· en veille ·";
       if (j.text && j.text.trim()) respond(j.text.trim());
       else cstate.textContent = "rien compris — réessaie ou écris";
-    } catch (e) { cstate.textContent = "transcription indisponible — écris ta consigne"; vstate.textContent = "· en veille ·"; }
+    } catch (e) {
+      WHISPER_OK = false;
+      cstate.textContent = "serveur voix KO — reclique (reconnaissance navigateur)";
+      vstate.textContent = "· en veille ·";
+    }
   };
   mediaRec.start(); micbtn.classList.add("on"); vstate.textContent = "· à l'écoute · (reclique pour envoyer)";
 }
@@ -190,14 +204,15 @@ function startWebSpeech() {
 }
 
 micbtn.onclick = () => {
-  // Whisper mode is a toggle (click to start, click to send); Web Speech auto-stops on silence.
+  // VOICE IS THE PRIMARY INPUT. Whisper (good French) only when the GPU server is
+  // healthy; otherwise browser recognition. Either way the mic always does something.
   if (recording) {
-    if (mediaRec && mediaRec.state === "recording") mediaRec.stop();
+    if (mediaRec && mediaRec.state === "recording") mediaRec.stop();   // Whisper: 2nd click = send
     recording = false; return;
   }
-  if (QWEN_URL) {
+  if (WHISPER_OK) {
     recording = true;
-    startWhisper().catch(() => { recording = false; startWebSpeech(); });
+    startWhisper().catch(() => { recording = false; WHISPER_OK = false; cstate.textContent = "micro : bascule navigateur"; startWebSpeech(); });
   } else {
     startWebSpeech();
   }

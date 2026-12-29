@@ -474,14 +474,33 @@ if not os.path.exists(CF):
         "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64", CF)
     os.chmod(CF, 0o755)
 proc = subprocess.Popen([CF, "tunnel", "--url", "http://localhost:%d" % PORT],
-                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
 PUBLIC_URL = None
-for line in proc.stdout:
-    print(line, end="")
-    m = re.search(r"https://[-\w.]+\.trycloudflare\.com", line)
-    if m:
-        PUBLIC_URL = m.group(0)
+
+
+def _drain():
+    # Keep reading cloudflared's output forever, so its pipe never fills and the
+    # tunnel stays alive (the previous version broke out and the tunnel died).
+    global PUBLIC_URL
+    for line in proc.stdout:
+        m = re.search(r"https://[-\w.]+\.trycloudflare\.com", line)
+        if m and not PUBLIC_URL:
+            PUBLIC_URL = m.group(0)
+            print("\n\n================ PUBLIC URL (copie-la dans server.py -> QWEN_URL) ================")
+            print(PUBLIC_URL)
+            print("====================================================================================")
+
+
+threading.Thread(target=_drain, daemon=True).start()
+for _ in range(90):
+    if PUBLIC_URL:
         break
-print("\n\n================ PUBLIC URL (copie-la dans server.py -> QWEN_URL) ================")
-print(PUBLIC_URL)
-print("====================================================================================")
+    time.sleep(1)
+if not PUBLIC_URL:
+    print("tunnel: pas d'URL après 90 s — interromps et relance la cellule.")
+
+# Keep the Kaggle kernel alive so the server + tunnel stay up. The cell stays
+# "running"; interrupt it (stop) when you are done with the demo.
+print("\nServeur + tunnel ACTIFS. Laisse cette cellule tourner (ne l'arrête pas).")
+while True:
+    time.sleep(30)

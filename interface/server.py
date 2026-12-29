@@ -49,7 +49,7 @@ STATE = {"image": None, "scene": None, "victims": None, "counts": None, "feedbac
 
 # --- Qwen backend: a GPU inference server (horus_qwen_server.py on Kaggle) exposed
 # via cloudflared. Paste its printed URL here each Kaggle session (it changes). ---
-QWEN_URL = "https://ross-ellen-red-enclosed.trycloudflare.com"
+QWEN_URL = "https://stores-world-brook-visitors.trycloudflare.com"
 
 
 def _image_b64(path):
