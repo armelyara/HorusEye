@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HorusEye</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600&family=Inter:wght@400;500&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#070809;color:#EDEFF0;font-family:'Inter',system-ui,sans-serif;height:100vh;overflow:hidden}
+#app{display:flex;flex-direction:column;height:100vh}
+/* ---- caméra ---- */
+#camera{position:relative;flex:1.6 1 0;min-height:0;overflow:hidden;background:#0A0C0E}
+#feed{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;filter:saturate(.9) contrast(1.02)}
+.vig{position:absolute;inset:0;background:radial-gradient(120% 120% at 50% 42%,transparent 50%,rgba(0,0,0,.6));pointer-events:none}
+.rail{position:absolute;left:18px;top:50%;transform:translateY(-50%);display:flex;flex-direction:column;align-items:center;gap:20px;color:#9AA2A6}
+.rail .dotn{position:absolute;top:-1px;right:0;width:6px;height:6px;border-radius:50%;background:#D9663D;border:1px solid #0A0C0E}
+.top{position:absolute;top:22px;display:flex;align-items:center;gap:7px;font:500 11px 'IBM Plex Mono',monospace;letter-spacing:1.5px}
+#rec{left:60px;color:#C8CDD0}
+#rec .d{width:7px;height:7px;border-radius:50%;background:#D9572E;animation:blink 1.5s ease-in-out infinite}
+#tele{right:26px;color:#8FA6AB}
+#status{position:absolute;left:26px;bottom:20px;display:flex;align-items:center;gap:8px;font:500 10px 'IBM Plex Mono',monospace;letter-spacing:1.5px;color:#7FA07E}
+#status .d{width:7px;height:7px;border-radius:50%;background:#5BA86E}
+#overlays{position:absolute;inset:0;pointer-events:none}
+.retic{position:absolute;animation:rp 2.8s ease-in-out infinite}
+.retic .c{position:absolute;width:15px;height:15px}
+.retic.ok .c{border-color:#D9663D}
+.retic.unsure{border:1px dashed rgba(143,176,182,.5);border-radius:3px}
+.retic .lab{position:absolute;left:-1px;top:-20px;font:500 10px 'IBM Plex Mono',monospace;letter-spacing:.6px;white-space:nowrap}
+.retic.ok .lab{color:#E0A784}.retic.unsure .lab{color:#8FA6AB}
+/* ---- bas ---- */
+#bottom{flex:1 1 0;min-height:300px;display:flex;border-top:1px solid #1A2023;background:#0B0E10}
+#voice{width:232px;flex:none;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;border-right:1px solid #161B1E;padding:0 16px}
+#voice .name{font:600 12px 'Space Grotesk',sans-serif;letter-spacing:2px;color:#D7DBDE;text-align:center}
+#voice .st{margin-top:4px;font:500 10px 'IBM Plex Mono',monospace;letter-spacing:1px;color:#C9865F;text-align:center}
+#conv{flex:1;min-width:0;display:flex;flex-direction:column}
+#thread{flex:1;overflow:auto;padding:16px 22px;display:flex;flex-direction:column}
+.inner{position:relative;min-height:100%;display:flex;flex-direction:column;justify-content:flex-end;gap:16px}
+.midline{position:absolute;left:50%;top:0;bottom:0;width:1px;background:#1D252A}
+.msg{max-width:47%;font-size:13.5px;line-height:1.5}
+.msg .who{font:500 10px 'IBM Plex Mono',monospace;letter-spacing:1px;margin-bottom:4px}
+.msg.horus{align-self:flex-start;border-left:2px solid #D9663D;padding-left:11px}
+.msg.horus .who{color:#C9865F}.msg.horus .tx{color:#E6E9EB}
+.msg.op{align-self:flex-end;border-right:2px solid #5E6D73;padding-right:11px;text-align:right}
+.msg.op .who{color:#8A939A}.msg.op .tx{color:#B8BDC0}
+#composer{display:flex;align-items:center;gap:11px;padding:13px 22px;border-top:1px solid #161B1E}
+#micbtn{flex:none;width:34px;height:34px;border-radius:50%;border:1px solid #2A3236;background:#141A1D;color:#9AA0A3;cursor:pointer;display:flex;align-items:center;justify-content:center}
+#micbtn.on{border-color:#D9663D;color:#D9663D;animation:rp 1.4s ease-in-out infinite}
+#txtin{flex:1;min-width:0;background:transparent;border:none;outline:none;font:500 14px 'IBM Plex Mono',monospace;color:#CDD2D5}
+#txtin::placeholder{color:#5E6568}
+#feed,#overlays{transition:transform .55s cubic-bezier(.22,.61,.36,1)}
+#cstate{font:500 10px 'IBM Plex Mono',monospace;letter-spacing:1px;color:#5E6568}
+#modelsel{display:flex;border:1px solid #2A3236;border-radius:6px;overflow:hidden}
+.msel{background:transparent;border:none;color:#7B848A;padding:5px 12px;cursor:pointer;font:500 10px 'IBM Plex Mono',monospace;letter-spacing:1px}
+.msel.on{background:#D9663D;color:#120B07}
+@keyframes blink{0%,100%{opacity:1}50%{opacity:0}}
+@keyframes rp{0%,100%{opacity:.72}50%{opacity:1}}
+@keyframes spin{to{transform:rotate(360deg)}}
+.spin{animation:spin 16s linear infinite;transform-origin:60px 60px}
+.pulse{animation:rp 2.6s ease-in-out infinite}
+.glow{animation:glow 2.6s ease-in-out infinite;transform-origin:60px 60px}
+@keyframes glow{0%,100%{opacity:.22;transform:scale(.9)}50%{opacity:.5;transform:scale(1.1)}}
+@media (prefers-reduced-motion:reduce){.spin,.pulse,.glow,#rec .d,#micbtn.on,.retic,#live .cur{animation:none}}
+</style>
+</head>
+<body>
+<div id="app">
+  <section id="camera">
+    <img id="feed" alt="flux du drone" src="/frame?path=emerg.jpg">
+    <div class="vig"></div>
+    <div class="rail">
+      <span style="position:relative"><svg width="18" height="18" viewBox="0 0 24 24"><path d="M6 9 a6 6 0 0 1 12 0 c0 5 2 6 2 6 H4 s2-1 2-6 M10 20 a2 2 0 0 0 4 0" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg><span class="dotn"></span></span>
+      <span><svg width="18" height="18" viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.4" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M5 20 c0-4 3.5-6 7-6 s7 2 7 6" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></span>
+    </div>
+    <div id="rec" class="top"><span class="d"></span>REC <span id="rectime">00:00</span></div>
+    <div id="tele" class="top"><span id="clock">--:--</span> · ALT 24 m · 20 km/h</div>
+    <div id="status"><span class="d"></span><span id="statustx">AUTONOME · RECONNAISSANCE · 360°</span></div>
+    <div id="overlays"></div>
+  </section>
+
+  <section id="bottom">
+    <div id="voice">
+      <svg width="126" height="126" viewBox="0 0 120 120" role="img" aria-label="HorusEye">
+        <circle class="glow" cx="60" cy="60" r="22" fill="#D9663D"/>
+        <circle cx="60" cy="60" r="58" fill="none" stroke="rgba(143,166,171,.26)" stroke-width="1"/>
+        <circle cx="60" cy="6" r="2.4" fill="none" stroke="#5A676C" stroke-width="1"/><circle cx="75" cy="9.5" r="1.6" fill="#8FA6AB"/>
+        <circle cx="60" cy="60" r="54" fill="none" stroke="#6E8086" stroke-width="3"/>
+        <path d="M16.8 44.3 A46 46 0 0 1 48.1 15.6" fill="none" stroke="#D9663D" stroke-width="5" stroke-dasharray="5 3.5"/>
+        <path d="M48.1 15.6 A46 46 0 0 1 103.2 44.3" fill="none" stroke="#7E9298" stroke-width="5" stroke-dasharray="5 3.5" opacity=".7"/>
+        <polygon points="60,32 88,60 60,88 32,60" fill="none" stroke="rgba(143,166,171,.32)" stroke-width="1"/>
+        <polygon points="60,40 80,60 60,80 40,60" fill="none" stroke="rgba(143,166,171,.2)" stroke-width="1"/>
+        <circle cx="98" cy="92" r="1.5" fill="#6E8086"/><circle cx="60" cy="110" r="1.5" fill="#6E8086"/><circle cx="22" cy="92" r="1.5" fill="#6E8086"/>
+        <circle cx="106" cy="101" r="2" fill="#D9663D"/>
+        <line x1="60" y1="8" x2="60" y2="19" stroke="#5A676C" stroke-width="1"/><line x1="8" y1="60" x2="19" y2="60" stroke="#5A676C" stroke-width="1"/><line x1="101" y1="60" x2="112" y2="60" stroke="#5A676C" stroke-width="1"/>
+        <g class="spin"><circle cx="60" cy="60" r="54" fill="none" stroke="#D9663D" stroke-width="2.5" stroke-dasharray="64 275" stroke-linecap="round" transform="rotate(-50 60 60)"/></g>
+        <g transform="translate(60,60)">
+          <line x1="7" y1="0" x2="16" y2="0" stroke="#D9663D" stroke-width="1"/><circle cx="18" cy="0" r="1.4" fill="#D9663D"/>
+          <path d="M-13 0 C-7 -5.6 7 -5.6 13 0 C7 5.6 -7 5.6 -13 0 Z" fill="none" stroke="#7E8A8F" stroke-width="1.5"/>
+          <circle class="pulse" r="6" fill="#D9663D"/><circle r="2" fill="#0B0E10"/>
+        </g>
+      </svg>
+      <div><div class="name">HORUSEYE</div><div class="st" id="vstate">· en veille ·</div></div>
+      <div id="modelsel"><button type="button" data-m="gemini" class="msel on">GEMINI</button><button type="button" data-m="qwen" class="msel">QWEN</button></div>
+    </div>
+
+    <div id="conv">
+      <div id="thread"><div class="inner"><div class="midline"></div></div></div>
+      <div id="composer">
+        <button id="micbtn" aria-label="Parler à HorusEye" title="Parler (maintiens pour dicter)">
+          <svg width="15" height="15" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3" fill="currentColor"/><path d="M6 11 a6 6 0 0 0 12 0 M12 17 v4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+        </button>
+        <input id="txtin" type="text" autocomplete="off" spellcheck="false" placeholder="parle au micro — ou écris une précision et Entrée">
+        <span id="cstate"></span>
+      </div>
+    </div>
+  </section>
+</div>
+<script src="/app.js"></script>
+</body>
+</html>

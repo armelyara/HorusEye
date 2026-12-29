@@ -11,8 +11,10 @@ from transformers import Qwen2VLForConditionalGeneration, AutoProcessor
 #!pip install transformers accelerate pillow tqdm -q
 
 # Check GPU
-print(f"GPU: {torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'CPU'}")
-print(f"Memory: {torch.cuda.get_device_properties(0).total_memory / 1e9:.1f} GB" if torch.cuda.is_available() else "")
+if __name__ == "__main__":
+    load_model()
+    print(f"GPU: {torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'CPU'}")
+    print(f"Memory: {torch.cuda.get_device_properties(0).total_memory / 1e9:.1f} GB" if torch.cuda.is_available() else "")
 
 # CONFIGURATION
 
@@ -25,24 +27,31 @@ CONDITIONS = ['clean', 'fog_0.5', 'smoke_0.5', 'thermal_0.5']
 # Model
 MODEL_NAME = "Qwen/Qwen2-VL-2B-Instruct"
 
-print(f"Dataset: {DATASET_PATH}")
-print(f"Annotations: {ANNOTATIONS_PATH}")
+if __name__ == "__main__":
+    print(f"Dataset: {DATASET_PATH}")
+    print(f"Annotations: {ANNOTATIONS_PATH}")
 
-# LOAD MODEL
+# LOAD MODEL -- lazy, so this module can be imported by the HorusEye loop
+# without loading the 2B weights. The loop calls load_model() itself.
+model = None
+processor = None
 
-print("Loading Qwen2-VL-2B model...")
-
-processor = AutoProcessor.from_pretrained(MODEL_NAME, trust_remote_code=True)
-
-model = Qwen2VLForConditionalGeneration.from_pretrained(
-    MODEL_NAME,
-    torch_dtype=torch.float16,
-    device_map="auto",
-    trust_remote_code=True
-)
-
-model.eval()
-print("✓ Model loaded!")
+def load_model():
+    """Load Qwen2-VL-2B once (lazy). Sets the globals ask_posture_qwen uses."""
+    global model, processor
+    if model is not None:
+        return model, processor
+    print("Loading Qwen2-VL-2B model...")
+    processor = AutoProcessor.from_pretrained(MODEL_NAME, trust_remote_code=True)
+    model = Qwen2VLForConditionalGeneration.from_pretrained(
+        MODEL_NAME,
+        torch_dtype=torch.float16,
+        device_map="auto",
+        trust_remote_code=True
+    )
+    model.eval()
+    print("✓ Model loaded!")
+    return model, processor
 
 # HELPER FUNCTIONS
 
@@ -141,26 +150,27 @@ def parse_posture(text):
         return "UNCLEAR"
 
 
-print("✓ Helper functions defined")
+if __name__ == "__main__":
+    print("✓ Helper functions defined")
 
-# LOAD ANNOTATIONS
-print("Loading health annotations...")
+    # LOAD ANNOTATIONS
+    print("Loading health annotations...")
 
-with open(ANNOTATIONS_PATH) as f:
-    annotations = json.load(f)
+    with open(ANNOTATIONS_PATH) as f:
+        annotations = json.load(f)
 
-samples = annotations['samples']
-print(f"  → {len(samples)} total samples")
+    samples = annotations['samples']
+    print(f"  → {len(samples)} total samples")
 
-# Filter samples with posture annotations
-valid_samples = [s for s in samples if s.get('posture') and s['posture'].strip() != ""]
-print(f"  → {len(valid_samples)} samples with posture annotations")
+    # Filter samples with posture annotations
+    valid_samples = [s for s in samples if s.get('posture') and s['posture'].strip() != ""]
+    print(f"  → {len(valid_samples)} samples with posture annotations")
 
-if len(valid_samples) == 0:
-    print("\n❌ ERROR: No annotated samples found!")
-    print("   Please fill in the posture field in your annotation file first.")
-else:
-    print("✓ Annotations loaded!")
+    if len(valid_samples) == 0:
+        print("\n❌ ERROR: No annotated samples found!")
+        print("   Please fill in the posture field in your annotation file first.")
+    else:
+        print("✓ Annotations loaded!")
 
 # RUN RQ3 EVALUATION
 
@@ -237,8 +247,9 @@ def run_rq3_qwen(dataset_path, valid_samples, conditions):
 
 
 # Run evaluation
-print("Starting Qwen2-VL RQ3 evaluation...")
-results = run_rq3_qwen(DATASET_PATH, valid_samples, CONDITIONS)
+if __name__ == "__main__":
+    print("Starting Qwen2-VL RQ3 evaluation...")
+    results = run_rq3_qwen(DATASET_PATH, valid_samples, CONDITIONS)
 
 # RUN RQ3 EVALUATION
 def run_rq3_qwen(dataset_path, valid_samples, conditions):
@@ -314,8 +325,9 @@ def run_rq3_qwen(dataset_path, valid_samples, conditions):
 
 
 # Run evaluation
-print("Starting Qwen2-VL RQ3 evaluation...")
-results = run_rq3_qwen(DATASET_PATH, valid_samples, CONDITIONS)
+if __name__ == "__main__":
+    print("Starting Qwen2-VL RQ3 evaluation...")
+    results = run_rq3_qwen(DATASET_PATH, valid_samples, CONDITIONS)
 
 # CALCULATE ACCURACY
 def calculate_accuracy(results, conditions):
@@ -368,120 +380,122 @@ def calculate_accuracy(results, conditions):
 
     return summary
 
-summary = calculate_accuracy(results, CONDITIONS)
+if __name__ == "__main__":
+    summary = calculate_accuracy(results, CONDITIONS)
 
-#  SAVE RESULTS
-os.makedirs(RESULTS_PATH, exist_ok=True)
+    #  SAVE RESULTS
+    os.makedirs(RESULTS_PATH, exist_ok=True)
 
-output = {
-    'metadata': {
-        'model': 'Qwen2-VL-2B-Instruct',
-        'experiment': 'RQ3 - Health VQA Posture Classification',
-        'timestamp': datetime.now().isoformat(),
-        'num_samples': len(valid_samples),
-        'conditions': CONDITIONS
-    },
-    'summary': summary,
-    'raw': {
-        cond: {
-            'full': results[cond]['posture']['full'],
-            'cropped': results[cond]['posture']['cropped'],
-            'gt': results[cond]['posture']['gt']
+    output = {
+        'metadata': {
+            'model': 'Qwen2-VL-2B-Instruct',
+            'experiment': 'RQ3 - Health VQA Posture Classification',
+            'timestamp': datetime.now().isoformat(),
+            'num_samples': len(valid_samples),
+            'conditions': CONDITIONS
+        },
+        'summary': summary,
+        'raw': {
+            cond: {
+                'full': results[cond]['posture']['full'],
+                'cropped': results[cond]['posture']['cropped'],
+                'gt': results[cond]['posture']['gt']
+            }
+            for cond in CONDITIONS
         }
-        for cond in CONDITIONS
     }
-}
 
-save_path = os.path.join(RESULTS_PATH, 'rq3_qwen2vl_results.json')
-with open(save_path, 'w') as f:
-    json.dump(output, f, indent=2)
+    save_path = os.path.join(RESULTS_PATH, 'rq3_qwen2vl_results.json')
+    with open(save_path, 'w') as f:
+        json.dump(output, f, indent=2)
 
-print(f"\n✓ Results saved to {save_path}")
+    print(f"\n✓ Results saved to {save_path}")
 
 # VISUALIZATION
 
 import matplotlib.pyplot as plt
 
-fig, axes = plt.subplots(1, 2, figsize=(14, 5))
-fig.suptitle('RQ3: Qwen2-VL Posture Classification - Full vs Cropped',
-             fontsize=14, fontweight='bold')
+if __name__ == "__main__":
+    fig, axes = plt.subplots(1, 2, figsize=(14, 5))
+    fig.suptitle('RQ3: Qwen2-VL Posture Classification - Full vs Cropped',
+                 fontsize=14, fontweight='bold')
 
-valid_conds = [c for c in CONDITIONS if c in summary and c != 'average']
+    valid_conds = [c for c in CONDITIONS if c in summary and c != 'average']
 
-# Plot 1: Accuracy comparison
-ax1 = axes[0]
-x = np.arange(len(valid_conds))
-width = 0.35
+    # Plot 1: Accuracy comparison
+    ax1 = axes[0]
+    x = np.arange(len(valid_conds))
+    width = 0.35
 
-full_accs = [summary[c]['full_accuracy'] for c in valid_conds]
-crop_accs = [summary[c]['cropped_accuracy'] for c in valid_conds]
+    full_accs = [summary[c]['full_accuracy'] for c in valid_conds]
+    crop_accs = [summary[c]['cropped_accuracy'] for c in valid_conds]
 
-bars1 = ax1.bar(x - width/2, full_accs, width, label='Full Image', color='#95a5a6', alpha=0.85)
-bars2 = ax1.bar(x + width/2, crop_accs, width, label='Cropped', color='#9b59b6', alpha=0.85)
+    bars1 = ax1.bar(x - width/2, full_accs, width, label='Full Image', color='#95a5a6', alpha=0.85)
+    bars2 = ax1.bar(x + width/2, crop_accs, width, label='Cropped', color='#9b59b6', alpha=0.85)
 
-ax1.set_xlabel('Condition')
-ax1.set_ylabel('Posture Accuracy (%)')
-ax1.set_title('Accuracy: Full Image vs Cropped')
-ax1.set_xticks(x)
-ax1.set_xticklabels([c.replace('_0.5', '') for c in valid_conds])
-ax1.legend()
-ax1.set_ylim(0, 100)
+    ax1.set_xlabel('Condition')
+    ax1.set_ylabel('Posture Accuracy (%)')
+    ax1.set_title('Accuracy: Full Image vs Cropped')
+    ax1.set_xticks(x)
+    ax1.set_xticklabels([c.replace('_0.5', '') for c in valid_conds])
+    ax1.legend()
+    ax1.set_ylim(0, 100)
 
-for bar, acc in zip(bars1, full_accs):
-    ax1.text(bar.get_x() + bar.get_width()/2, bar.get_height() + 1,
-             f'{acc:.0f}%', ha='center', fontsize=9)
-for bar, acc in zip(bars2, crop_accs):
-    ax1.text(bar.get_x() + bar.get_width()/2, bar.get_height() + 1,
-             f'{acc:.0f}%', ha='center', fontsize=9, fontweight='bold')
+    for bar, acc in zip(bars1, full_accs):
+        ax1.text(bar.get_x() + bar.get_width()/2, bar.get_height() + 1,
+                 f'{acc:.0f}%', ha='center', fontsize=9)
+    for bar, acc in zip(bars2, crop_accs):
+        ax1.text(bar.get_x() + bar.get_width()/2, bar.get_height() + 1,
+                 f'{acc:.0f}%', ha='center', fontsize=9, fontweight='bold')
 
-# Plot 2: Change
-ax2 = axes[1]
-changes = [summary[c]['change'] for c in valid_conds]
-colors = ['#27ae60' if c > 0 else '#e74c3c' for c in changes]
+    # Plot 2: Change
+    ax2 = axes[1]
+    changes = [summary[c]['change'] for c in valid_conds]
+    colors = ['#27ae60' if c > 0 else '#e74c3c' for c in changes]
 
-bars = ax2.bar(range(len(valid_conds)), changes, color=colors, alpha=0.85, edgecolor='black')
-ax2.axhline(y=0, color='black', linestyle='-', linewidth=1)
-ax2.set_xticks(range(len(valid_conds)))
-ax2.set_xticklabels([c.replace('_0.5', '') for c in valid_conds])
-ax2.set_ylabel('Accuracy Change (%)')
-ax2.set_title('Effect of Cropping')
+    bars = ax2.bar(range(len(valid_conds)), changes, color=colors, alpha=0.85, edgecolor='black')
+    ax2.axhline(y=0, color='black', linestyle='-', linewidth=1)
+    ax2.set_xticks(range(len(valid_conds)))
+    ax2.set_xticklabels([c.replace('_0.5', '') for c in valid_conds])
+    ax2.set_ylabel('Accuracy Change (%)')
+    ax2.set_title('Effect of Cropping')
 
-for bar, change in zip(bars, changes):
-    color = '#27ae60' if change > 0 else '#c0392b'
-    offset = 1 if change > 0 else -2
-    ax2.text(bar.get_x() + bar.get_width()/2, bar.get_height() + offset,
-             f'{change:+.1f}%', ha='center', fontsize=11, fontweight='bold', color=color)
+    for bar, change in zip(bars, changes):
+        color = '#27ae60' if change > 0 else '#c0392b'
+        offset = 1 if change > 0 else -2
+        ax2.text(bar.get_x() + bar.get_width()/2, bar.get_height() + offset,
+                 f'{change:+.1f}%', ha='center', fontsize=11, fontweight='bold', color=color)
 
-plt.tight_layout()
+    plt.tight_layout()
 
-plot_path = os.path.join(RESULTS_PATH, 'rq3_qwen2vl_results.png')
-plt.savefig(plot_path, dpi=150, bbox_inches='tight')
-print(f"✓ Plot saved to {plot_path}")
-plt.show()
+    plot_path = os.path.join(RESULTS_PATH, 'rq3_qwen2vl_results.png')
+    plt.savefig(plot_path, dpi=150, bbox_inches='tight')
+    print(f"✓ Plot saved to {plot_path}")
+    plt.show()
 
-# FINAL SUMMARY
-print("RQ3 QWEN2-VL EVALUATION COMPLETE")
+    # FINAL SUMMARY
+    print("RQ3 QWEN2-VL EVALUATION COMPLETE")
 
-print(f"""
-MODEL: Qwen2-VL-2B-Instruct
-TASK: Posture Classification (STANDING/SITTING/LYING)
-SAMPLES: {len(valid_samples)}
+    print(f"""
+    MODEL: Qwen2-VL-2B-Instruct
+    TASK: Posture Classification (STANDING/SITTING/LYING)
+    SAMPLES: {len(valid_samples)}
 
-RESULTS:
-""")
+    RESULTS:
+    """)
 
-for cond in CONDITIONS:
-    if cond in summary and cond != 'average':
-        s = summary[cond]
-        marker = "✓" if s['change'] > 0 else ("⚠️" if s['change'] < -10 else "~")
-        print(f"  {cond:<15}: Full {s['full_accuracy']:.1f}% → Crop {s['cropped_accuracy']:.1f}% ({s['change']:+.1f}%) {marker}")
+    for cond in CONDITIONS:
+        if cond in summary and cond != 'average':
+            s = summary[cond]
+            marker = "✓" if s['change'] > 0 else ("⚠️" if s['change'] < -10 else "~")
+            print(f"  {cond:<15}: Full {s['full_accuracy']:.1f}% → Crop {s['cropped_accuracy']:.1f}% ({s['change']:+.1f}%) {marker}")
 
-if 'average' in summary:
-    avg = summary['average']
-    print(f"\n  {'AVERAGE':<15}: Full {avg['full_accuracy']:.1f}% → Crop {avg['cropped_accuracy']:.1f}% ({avg['change']:+.1f}%)")
+    if 'average' in summary:
+        avg = summary['average']
+        print(f"\n  {'AVERAGE':<15}: Full {avg['full_accuracy']:.1f}% → Crop {avg['cropped_accuracy']:.1f}% ({avg['change']:+.1f}%)")
 
-print(f"""
-FILES SAVED:
-  - {save_path}
-  - {plot_path}
-""")
+    print(f"""
+    FILES SAVED:
+      - {save_path}
+      - {plot_path}
+    """)

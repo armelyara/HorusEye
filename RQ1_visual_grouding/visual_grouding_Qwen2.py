@@ -46,25 +46,29 @@ print(f"  NUM_SAMPLES: {NUM_SAMPLES if NUM_SAMPLES else 'All'}")
 print(f"  CHECKPOINT_EVERY: {CHECKPOINT_EVERY}")
 
 
-# LOAD MODEL
-print("Loading Qwen2-VL-2B model...")
-print("  This may take 2-3 minutes...")
+# LOAD MODEL -- lazy, so this module can be imported by the HorusEye loop
+# without loading the 2B weights. The loop calls load_model() itself.
+model = None
+processor = None
 
-model = Qwen2VLForConditionalGeneration.from_pretrained(
-    "Qwen/Qwen2-VL-2B-Instruct",
-    torch_dtype=torch.float16,
-    device_map="auto",
-    trust_remote_code=True
-)
-
-processor = AutoProcessor.from_pretrained(
-    "Qwen/Qwen2-VL-2B-Instruct",
-    trust_remote_code=True
-)
-
-print("✓ Model loaded!")
-print(f"  Model dtype: {model.dtype}")
-print(f"  Device: {model.device}")
+def load_model():
+    """Load Qwen2-VL-2B once (lazy). Sets the globals the eval functions use."""
+    global model, processor
+    if model is not None:
+        return model, processor
+    print("Loading Qwen2-VL-2B model...")
+    model = Qwen2VLForConditionalGeneration.from_pretrained(
+        "Qwen/Qwen2-VL-2B-Instruct",
+        torch_dtype=torch.float16,
+        device_map="auto",
+        trust_remote_code=True
+    )
+    processor = AutoProcessor.from_pretrained(
+        "Qwen/Qwen2-VL-2B-Instruct",
+        trust_remote_code=True
+    )
+    print("✓ Model loaded!")
+    return model, processor
 
 
 # DEFINE FUNCTIONS
@@ -575,52 +579,56 @@ def plot_comparison(comparison, conditions, results_dir):
 print("✓ Functions defined")
 
 
-# RUN EVALUATION
+if __name__ == "__main__":
+    # Standalone benchmark run (unchanged). The loop imports the functions
+    # above and calls load_model() itself.
+    load_model()
+    # RUN EVALUATION
 
-print("Starting RQ1 evaluation with Qwen2-VL-2B...")
-print("This will auto-resume from checkpoint if runtime disconnected.\n")
+    print("Starting RQ1 evaluation with Qwen2-VL-2B...")
+    print("This will auto-resume from checkpoint if runtime disconnected.\n")
 
-results, summary = run_rq1_evaluation(
-    dataset_path=DATASET_PATH,
-    conditions=CONDITIONS,
-    num_samples=NUM_SAMPLES,
-    checkpoint_every=CHECKPOINT_EVERY
-)
+    results, summary = run_rq1_evaluation(
+        dataset_path=DATASET_PATH,
+        conditions=CONDITIONS,
+        num_samples=NUM_SAMPLES,
+        checkpoint_every=CHECKPOINT_EVERY
+    )
 
-print("\n✓ Evaluation complete!")
+    print("\n✓ Evaluation complete!")
 
 
-# COMPARE WITH GEMINI
+    # COMPARE WITH GEMINI
 
-print("Comparing Qwen2-VL-2B with Gemini results...\n")
+    print("Comparing Qwen2-VL-2B with Gemini results...\n")
 
-comparison = compare_models(DATASET_PATH)
+    comparison = compare_models(DATASET_PATH)
 
-if comparison:
-    print("\n" + "="*70)
-    print("KEY FINDINGS")
-    print("="*70)
+    if comparison:
+        print("\n" + "="*70)
+        print("KEY FINDINGS")
+        print("="*70)
 
-    # Which model is better overall?
-    avg_gemini = np.mean([comparison[c]['gemini'] for c in CONDITIONS])
-    avg_qwen = np.mean([comparison[c]['qwen'] for c in CONDITIONS])
+        # Which model is better overall?
+        avg_gemini = np.mean([comparison[c]['gemini'] for c in CONDITIONS])
+        avg_qwen = np.mean([comparison[c]['qwen'] for c in CONDITIONS])
 
-    if avg_gemini > avg_qwen:
-        print(f"\n  Gemini outperforms Qwen2-VL by {(avg_gemini - avg_qwen):.4f} IoU on average")
-    else:
-        print(f"\n  Qwen2-VL outperforms Gemini by {(avg_qwen - avg_gemini):.4f} IoU on average")
+        if avg_gemini > avg_qwen:
+            print(f"\n  Gemini outperforms Qwen2-VL by {(avg_gemini - avg_qwen):.4f} IoU on average")
+        else:
+            print(f"\n  Qwen2-VL outperforms Gemini by {(avg_qwen - avg_gemini):.4f} IoU on average")
 
-    # Which is more robust to degradation?
-    gemini_drop = comparison['clean']['gemini'] - comparison['thermal_0.5']['gemini']
-    qwen_drop = comparison['clean']['qwen'] - comparison['thermal_0.5']['qwen']
+        # Which is more robust to degradation?
+        gemini_drop = comparison['clean']['gemini'] - comparison['thermal_0.5']['gemini']
+        qwen_drop = comparison['clean']['qwen'] - comparison['thermal_0.5']['qwen']
 
-    print(f"\n  Degradation impact (clean → thermal):")
-    print(f"    Gemini: -{gemini_drop:.4f} IoU")
-    print(f"    Qwen2-VL: -{qwen_drop:.4f} IoU")
+        print(f"\n  Degradation impact (clean → thermal):")
+        print(f"    Gemini: -{gemini_drop:.4f} IoU")
+        print(f"    Qwen2-VL: -{qwen_drop:.4f} IoU")
 
-    if gemini_drop < qwen_drop:
-        print(f"\n  → Gemini is more ROBUST to degradation")
-    else:
-        print(f"\n  → Qwen2-VL is more ROBUST to degradation")
+        if gemini_drop < qwen_drop:
+            print(f"\n  → Gemini is more ROBUST to degradation")
+        else:
+            print(f"\n  → Qwen2-VL is more ROBUST to degradation")
 
-print("\n✓ Analysis complete!")
+    print("\n✓ Analysis complete!")

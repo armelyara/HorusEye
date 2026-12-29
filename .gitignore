@@ -48,3 +48,6 @@ degradation_test_results.png
 # Backup files
 *.bak
 *.backup
+
+# Claude sessions (local only, never on GitHub)
+CLAUDE.md

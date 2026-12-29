@@ -104,12 +104,24 @@ def parse_response(text):
     except: return None
 
 # ---------- MODÈLE ----------
-print("Chargement Qwen2.5-VL...")
+# Lightweight imports stay at module level; only the weights load lazily, so
+# this script can be imported (by the HorusEye loop) without loading 7B.
 from transformers import Qwen2_5_VLForConditionalGeneration, AutoProcessor
 from qwen_vl_utils import process_vision_info
-model=Qwen2_5_VLForConditionalGeneration.from_pretrained(MODEL_NAME,torch_dtype=torch.float16,device_map="auto")
-processor=AutoProcessor.from_pretrained(MODEL_NAME)
-print("✓ chargé")
+
+model = None
+processor = None
+
+def load_model():
+    """Load Qwen2.5-VL-7B once (lazy). Sets the globals qwen_predict uses."""
+    global model, processor
+    if model is not None:
+        return model, processor
+    print("Chargement Qwen2.5-VL...")
+    model=Qwen2_5_VLForConditionalGeneration.from_pretrained(MODEL_NAME,torch_dtype=torch.float16,device_map="auto")
+    processor=AutoProcessor.from_pretrained(MODEL_NAME)
+    print("✓ chargé")
+    return model, processor
 
 def qwen_predict(pil, retries=1):
     msgs=[{"role":"user","content":[{"type":"image","image":pil},{"type":"text","text":PROMPT}]}]
@@ -215,76 +227,80 @@ def plot_cm(cm,cond,path):
             ax.text(j,i,cm[i][j],ha="center",va="center",color="white" if cm[i][j]>cm.max()/2 else "black")
     plt.colorbar(im); plt.tight_layout(); plt.savefig(path,dpi=150,bbox_inches="tight"); plt.close()
 
-# ============================================================
-# RUN — voiles plausibles uniquement
-# ============================================================
-samples=load_samples()
-print(f"{len(samples)} images | severity {SEVERITY}")
-print("Voiles plausibles :", PLAUSIBLE_VEILS)
+if __name__ == "__main__":
+    # Standalone benchmark run (unchanged logic). The loop imports the
+    # functions above instead and calls load_model() itself.
+    load_model()
+    # ============================================================
+    # RUN — voiles plausibles uniquement
+    # ============================================================
+    samples=load_samples()
+    print(f"{len(samples)} images | severity {SEVERITY}")
+    print("Voiles plausibles :", PLAUSIBLE_VEILS)
 
-# on stocke les prédictions par condition
-by_condition = {c: [] for c in ALL_CONDITIONS}
-all_records = []   # pour calibration globale
+    # on stocke les prédictions par condition
+    by_condition = {c: [] for c in ALL_CONDITIONS}
+    all_records = []   # pour calibration globale
 
-for s in tqdm(samples, desc="Q1"):
-    img=cv2.imread(s["path"])
-    if img is None: continue
-    true=s["true_label"]
-    # appliquer SEULEMENT les voiles plausibles pour cette classe
-    for cond in PLAUSIBLE_VEILS[true]:
-        deg=degrader.apply(img,cond)
-        pil=Image.fromarray(cv2.cvtColor(deg,cv2.COLOR_BGR2RGB))
-        raw=qwen_predict(pil); p=parse_response(raw)
-        if p is None: pred,conf="unknown",0.0
-        else: pred,conf=p["label"],p["confidence"]
-        rec={"path":s["path"],"true_label":true,"condition":cond,
-             "pred_label":pred,"confidence":conf,
-             "correct":int(pred==true)}
-        by_condition[cond].append(rec)
-        all_records.append(rec)
+    for s in tqdm(samples, desc="Q1"):
+        img=cv2.imread(s["path"])
+        if img is None: continue
+        true=s["true_label"]
+        # appliquer SEULEMENT les voiles plausibles pour cette classe
+        for cond in PLAUSIBLE_VEILS[true]:
+            deg=degrader.apply(img,cond)
+            pil=Image.fromarray(cv2.cvtColor(deg,cv2.COLOR_BGR2RGB))
+            raw=qwen_predict(pil); p=parse_response(raw)
+            if p is None: pred,conf="unknown",0.0
+            else: pred,conf=p["label"],p["confidence"]
+            rec={"path":s["path"],"true_label":true,"condition":cond,
+                 "pred_label":pred,"confidence":conf,
+                 "correct":int(pred==true)}
+            by_condition[cond].append(rec)
+            all_records.append(rec)
 
-# ---------- MÉTRIQUES PAR CONDITION ----------
-summary={}
-for cond in ALL_CONDITIONS:
-    recs=by_condition[cond]
-    if not recs: continue
-    acc,f1m,f1s,cm=compute_f1(recs)
-    confs=[r["confidence"] for r in recs]; corr=[r["correct"] for r in recs]
-    ece=compute_ece(confs,corr); auroc=compute_auroc(confs,corr)
-    plot_cm(cm,cond,f"{OUTPUT_DIR}/q1_{cond}_confusion.png")
-    summary[cond]={"accuracy":acc,"f1_macro":f1m,"ece":ece,"auroc":auroc,
-                   "n":len(recs),"per_class":f1s,"confusion_matrix":cm.tolist(),
-                   "classes_present":[l for l in LABELS if f1s[l]["support"]>0]}
-    print(f"\n{cond}: n={len(recs)} acc={acc:.3f} F1={f1m:.3f} ECE={ece:.3f} AUROC={auroc:.3f}")
-    print("  classes:", summary[cond]["classes_present"])
+    # ---------- MÉTRIQUES PAR CONDITION ----------
+    summary={}
+    for cond in ALL_CONDITIONS:
+        recs=by_condition[cond]
+        if not recs: continue
+        acc,f1m,f1s,cm=compute_f1(recs)
+        confs=[r["confidence"] for r in recs]; corr=[r["correct"] for r in recs]
+        ece=compute_ece(confs,corr); auroc=compute_auroc(confs,corr)
+        plot_cm(cm,cond,f"{OUTPUT_DIR}/q1_{cond}_confusion.png")
+        summary[cond]={"accuracy":acc,"f1_macro":f1m,"ece":ece,"auroc":auroc,
+                       "n":len(recs),"per_class":f1s,"confusion_matrix":cm.tolist(),
+                       "classes_present":[l for l in LABELS if f1s[l]["support"]>0]}
+        print(f"\n{cond}: n={len(recs)} acc={acc:.3f} F1={f1m:.3f} ECE={ece:.3f} AUROC={auroc:.3f}")
+        print("  classes:", summary[cond]["classes_present"])
 
-# ---------- CALIBRATION GLOBALE ----------
-confs_all=[r["confidence"] for r in all_records]; corr_all=[r["correct"] for r in all_records]
-ece_all=compute_ece(confs_all,corr_all); auroc_all=compute_auroc(confs_all,corr_all)
-reliability_diagram(confs_all,corr_all,f"{OUTPUT_DIR}/q1_reliability_diagram.png")
+    # ---------- CALIBRATION GLOBALE ----------
+    confs_all=[r["confidence"] for r in all_records]; corr_all=[r["correct"] for r in all_records]
+    ece_all=compute_ece(confs_all,corr_all); auroc_all=compute_auroc(confs_all,corr_all)
+    reliability_diagram(confs_all,corr_all,f"{OUTPUT_DIR}/q1_reliability_diagram.png")
 
-# ---------- SAUVEGARDE ----------
-with open(f"{OUTPUT_DIR}/q1_all_records.json","w") as f: json.dump(all_records,f,indent=2)
-with open(f"{OUTPUT_DIR}/q1_summary.json","w") as f:
-    json.dump({"by_condition":summary,
-               "global":{"ece":ece_all,"auroc":auroc_all,"n":len(all_records)},
-               "config":{"severity":SEVERITY,"num_per_class":NUM_PER_CLASS,
-                         "plausible_veils":PLAUSIBLE_VEILS}}, f, indent=2)
+    # ---------- SAUVEGARDE ----------
+    with open(f"{OUTPUT_DIR}/q1_all_records.json","w") as f: json.dump(all_records,f,indent=2)
+    with open(f"{OUTPUT_DIR}/q1_summary.json","w") as f:
+        json.dump({"by_condition":summary,
+                   "global":{"ece":ece_all,"auroc":auroc_all,"n":len(all_records)},
+                   "config":{"severity":SEVERITY,"num_per_class":NUM_PER_CLASS,
+                             "plausible_veils":PLAUSIBLE_VEILS}}, f, indent=2)
 
-import shutil
-shutil.make_archive("/kaggle/working/q1_results","zip","/kaggle/working/q1_results")
+    import shutil
+    shutil.make_archive("/kaggle/working/q1_results","zip","/kaggle/working/q1_results")
 
-print("\n"+"="*60)
-print("RÉCAP Q1 (voiles plausibles + calibration)")
-print("="*60)
-print(f"{'Condition':<10}{'n':<6}{'Acc':<8}{'F1':<8}{'ECE':<8}{'AUROC':<8}")
-for cond in ALL_CONDITIONS:
-    if cond in summary:
-        s=summary[cond]
-        print(f"{cond:<10}{s['n']:<6}{s['accuracy']:<8.3f}{s['f1_macro']:<8.3f}{s['ece']:<8.3f}{s['auroc']:<8.3f}")
-print(f"\nGLOBAL   ECE={ece_all:.3f}  AUROC={auroc_all:.3f}  (n={len(all_records)})")
-print("\nInterprétation :")
-print("  ECE bas = bien calibré (confiance ≈ exactitude)")
-print("  AUROC haut = la confiance sépare bien correct/incorrect")
-print("  ⚠️ Si ECE monte sous voile = le modèle devient sur-confiant quand la scène est obscurcie")
-print("\n✓ Télécharge /kaggle/working/q1_results.zip")
+    print("\n"+"="*60)
+    print("RÉCAP Q1 (voiles plausibles + calibration)")
+    print("="*60)
+    print(f"{'Condition':<10}{'n':<6}{'Acc':<8}{'F1':<8}{'ECE':<8}{'AUROC':<8}")
+    for cond in ALL_CONDITIONS:
+        if cond in summary:
+            s=summary[cond]
+            print(f"{cond:<10}{s['n']:<6}{s['accuracy']:<8.3f}{s['f1_macro']:<8.3f}{s['ece']:<8.3f}{s['auroc']:<8.3f}")
+    print(f"\nGLOBAL   ECE={ece_all:.3f}  AUROC={auroc_all:.3f}  (n={len(all_records)})")
+    print("\nInterprétation :")
+    print("  ECE bas = bien calibré (confiance ≈ exactitude)")
+    print("  AUROC haut = la confiance sépare bien correct/incorrect")
+    print("  ⚠️ Si ECE monte sous voile = le modèle devient sur-confiant quand la scène est obscurcie")
+    print("\n✓ Télécharge /kaggle/working/q1_results.zip")

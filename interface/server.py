@@ -1,0 +1,185 @@
+"""
+HorusEye interface backend - FastAPI bridge to the Q3 perception loop.
+
+Wraps the EXISTING research code (Q3_extraction_plan/nodes.py + veto.py) with no
+duplication: it imports them and exposes two endpoints the browser UI calls.
+
+  POST /perceive  {image_path}            -> run the full chain ONCE, return the
+                                             situation (scene, victims, postures,
+                                             recommendation, veto). Stores state.
+  POST /respond   {feedback}              -> human-in-the-loop: perception is NOT
+                                             re-run; only the recommendation is
+                                             regenerated with the operator's
+                                             correction as authoritative context
+                                             (same design as graph.py).
+
+Serves index.html + app.js, and /frame to stream the current image.
+
+Running model: Gemini via Vertex AI (same creds as test_gemini.py). Note: Gemini
+confidence is self-reported, so the veto marks it "uncalibrated" -> the calibrated
+head (Qwen + T=1.65) is the bridge to real certification. See CLAUDE.md.
+
+Run (in the venv that has google-genai):
+    pip install fastapi "uvicorn[standard]"
+    cd interface && uvicorn server:app --reload --port 8000
+    open http://localhost:8000  (Chrome, for the voice input)
+"""
+
+import os
+import sys
+
+import base64
+import json
+import urllib.request
+
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse, FileResponse
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.abspath(os.path.join(HERE, ".."))                 # Horus_dev
+sys.path.insert(0, os.path.join(ROOT, "Q3_extraction_plan"))
+
+import nodes   # noqa: E402  classify_scene / locate_victims / assess_posture / recommend_plan
+import veto    # noqa: E402  perception_veto / temporal_veto
+
+app = FastAPI(title="HorusEye")
+
+# Single-operator demo state: perception runs once, recommendation regenerates.
+STATE = {"image": None, "scene": None, "victims": None, "counts": None, "feedback": [], "model": "gemini"}
+
+# --- Qwen backend: a GPU inference server (horus_qwen_server.py on Kaggle) exposed
+# via cloudflared. Paste its printed URL here each Kaggle session (it changes). ---
+QWEN_URL = "https://ross-ellen-red-enclosed.trycloudflare.com"
+
+
+def _image_b64(path):
+    with open(path, "rb") as fh:
+        return base64.b64encode(fh.read()).decode()
+
+
+def _qwen_post(endpoint, payload):
+    data = json.dumps(payload).encode()
+    req = urllib.request.Request(QWEN_URL.rstrip("/") + endpoint, data=data,
+                                 headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=180) as r:
+        return json.loads(r.read().decode())
+
+
+# Does the operator's feedback name a target to frame on? (loose heuristic)
+_TARGET_WORDS = ("focus", "concentre", "cible", "vise", "regarde", "zoom", "victime",
+                 "celui", "celle", "fille", "garcon", "garçon", "enfant", "homme", "femme",
+                 "gauche", "droite", "centre", "milieu", "couche", "couché", "assis",
+                 "blesse", "blessé", "rose", "bleu", "rouge", "vert", "pink", "blue", "red",
+                 "green", "lying", "injured", "left", "right", "center", "child", "girl",
+                 "boy", "man", "woman")
+
+
+def _is_target(fb):
+    t = (fb or "").lower()
+    return any(w in t for w in _TARGET_WORDS)
+
+
+def _resolve(image_path):
+    """A browser-sent path is relative to the Horus_dev root."""
+    if not image_path:
+        image_path = "emerg.jpg"
+    p = image_path if os.path.isabs(image_path) else os.path.join(ROOT, image_path)
+    return os.path.normpath(p)
+
+
+def _veto_block(scene, victims):
+    # Gemini confidence is self-reported -> not calibrated.
+    perception = [
+        {"posture": v.get("posture"),
+         **veto.perception_veto(v.get("posture_confidence", 0.0), calibrated=False)}
+        for v in victims
+    ]
+    scene_v = veto.perception_veto(scene.get("confidence", 0.0), calibrated=False)
+    temporal = veto.temporal_veto(window_module_available=False)
+    return {"scene": scene_v, "perception": perception, "temporal": temporal}
+
+
+def _payload(scene, counts, victims, plan):
+    return {"scene": scene, "counts": counts, "victims": victims, "plan": plan,
+            "veto": _veto_block(scene, victims),
+            "image": os.path.relpath(STATE["image"], ROOT) if STATE["image"] else None}
+
+
+@app.get("/")
+def index():
+    return FileResponse(os.path.join(HERE, "index.html"))
+
+
+@app.get("/config")
+def config():
+    # the browser uses this to find the Qwen GPU server for Whisper transcription
+    return {"qwen_url": QWEN_URL}
+
+
+@app.get("/app.js")
+def appjs():
+    return FileResponse(os.path.join(HERE, "app.js"), media_type="application/javascript")
+
+
+@app.get("/frame")
+def frame(path: str = "emerg.jpg"):
+    return FileResponse(_resolve(path))
+
+
+@app.post("/perceive")
+async def perceive(req: Request):
+    body = await req.json()
+    model = (body.get("model") or "gemini").lower()
+    STATE["model"] = model
+    image_path = _resolve(body.get("image_path"))
+    if not os.path.exists(image_path):
+        return JSONResponse({"error": f"image not found: {image_path}"}, status_code=404)
+    if model == "qwen":
+        if not QWEN_URL:
+            return JSONResponse({"error": "QWEN_URL vide — colle l'URL Kaggle dans server.py."}, status_code=200)
+        try:
+            data = _qwen_post("/perceive", {"image_b64": _image_b64(image_path)})
+        except Exception as e:
+            return JSONResponse({"error": "serveur Qwen injoignable : %s" % e}, status_code=200)
+        STATE.update(image=image_path, model="qwen")
+        return JSONResponse(data)
+    if model != "gemini":
+        return JSONResponse({"error": f"modèle '{model}' inconnu."}, status_code=200)
+    client = nodes.get_client()
+    scene = nodes.classify_scene(image_path, client)
+    loc = nodes.locate_victims(image_path, client)
+    victims = nodes.assess_posture(image_path, loc["victims"], client) if loc["count"] else []
+    STATE.update(image=image_path, scene=scene, victims=victims,
+                 counts=loc["counts"], feedback=[])
+    plan = nodes.recommend_plan(image_path, scene["label"], victims, client)
+    return JSONResponse(_payload(scene, loc["counts"], victims, plan))
+
+
+@app.post("/respond")
+async def respond(req: Request):
+    body = await req.json()
+    if STATE.get("model") == "qwen":
+        fb = str(body.get("feedback", "")).strip()
+        try:
+            data = _qwen_post("/respond", {"feedback": fb})
+        except Exception as e:
+            return JSONResponse({"error": "serveur Qwen injoignable : %s" % e}, status_code=200)
+        return JSONResponse(data)
+    fb = str(body.get("feedback", "")).strip()
+    if STATE["scene"] is None:
+        return JSONResponse({"error": "no perception yet; call /perceive first"}, status_code=400)
+    if fb:
+        STATE["feedback"].append(fb)
+    client = nodes.get_client()
+    # perception runs ONCE; only the recommendation regenerates with feedback
+    plan = nodes.recommend_plan(STATE["image"], STATE["scene"]["label"],
+                                STATE["victims"], client, feedback=STATE["feedback"])
+    data = _payload(STATE["scene"], STATE["counts"], STATE["victims"], plan)
+    if fb and _is_target(fb):          # operator named a target -> ground it, frame on it
+        try:
+            box = nodes.ground_expression(STATE["image"], fb, client)
+            if box:
+                data["focus"] = box
+        except Exception:
+            pass
+    return JSONResponse(data)
