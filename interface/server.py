@@ -32,6 +32,7 @@ import base64
 import json
 import urllib.request
 import uuid
+import asyncio
 
 from fastapi import FastAPI, Request, UploadFile, File
 from fastapi.responses import JSONResponse, FileResponse
@@ -122,10 +123,23 @@ def index():
     return FileResponse(os.path.join(HERE, "index.html"))
 
 
+def _whisper_reachable():
+    # server-side health probe so whisper_enabled reflects reachability (the browser
+    # cannot reach the GPU server directly). /health is auth-exempt on the GPU server.
+    if not QWEN_URL:
+        return False
+    try:
+        req = urllib.request.Request(QWEN_URL.rstrip("/") + "/health")
+        with urllib.request.urlopen(req, timeout=2.5) as r:
+            return bool(json.loads(r.read().decode()).get("ok"))
+    except Exception:
+        return False
+
+
 @app.get("/config")
 def config():
     # the browser never talks to the Qwen server directly; transcription is proxied via /transcribe
-    return {"whisper_enabled": bool(QWEN_URL)}
+    return {"whisper_enabled": _whisper_reachable()}
 
 
 @app.post("/transcribe")
@@ -134,9 +148,9 @@ async def transcribe(audio: UploadFile = File(...)):
     if not QWEN_URL:
         return JSONResponse({"error": "whisper disabled"}, status_code=200)
     raw = await audio.read()
+    filename = os.path.basename(audio.filename or "audio.webm").replace('"', "").replace("\r", "").replace("\n", "")
+    ctype = (audio.content_type or "application/octet-stream").replace("\r", "").replace("\n", "")
     boundary = "----horus" + uuid.uuid4().hex
-    filename = audio.filename or "audio.webm"
-    ctype = audio.content_type or "application/octet-stream"
     body = (("--%s\r\n" % boundary).encode()
             + ('Content-Disposition: form-data; name="audio"; filename="%s"\r\n' % filename).encode()
             + ("Content-Type: %s\r\n\r\n" % ctype).encode()
@@ -145,9 +159,18 @@ async def transcribe(audio: UploadFile = File(...)):
     _tok = os.environ.get("HORUS_API_TOKEN", "").strip()
     if _tok:
         headers["Authorization"] = "Bearer " + _tok
-    req = urllib.request.Request(QWEN_URL.rstrip("/") + "/transcribe", data=body, headers=headers)
-    with urllib.request.urlopen(req, timeout=180) as r:
-        return JSONResponse(json.loads(r.read().decode()))
+
+    def _do():
+        req = urllib.request.Request(QWEN_URL.rstrip("/") + "/transcribe", data=body, headers=headers)
+        with urllib.request.urlopen(req, timeout=180) as r:
+            return json.loads(r.read().decode())
+
+    try:
+        return JSONResponse(await asyncio.to_thread(_do))
+    except TimeoutError:
+        return JSONResponse({"error": "whisper backend timeout"}, status_code=504)
+    except Exception:
+        return JSONResponse({"error": "whisper backend unreachable"}, status_code=502)
 
 
 @app.get("/app.js")

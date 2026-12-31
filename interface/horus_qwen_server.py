@@ -364,8 +364,9 @@ def perceive(pil):
     scene = parse_response(qwen_predict(pil)) or {"label": "unknown", "confidence": 0.0}
     # grounding (adapter ON) + posture (adapter OFF) -- 2B
     model, processor = VLM2B, PROC2B
-    tmp = tempfile.NamedTemporaryFile(suffix=".png", delete=False).name; pil.save(tmp)
+    tmp = tempfile.NamedTemporaryFile(suffix=".png", delete=False).name
     try:
+        pil.save(tmp)
         bbox, _ = predict_bbox_qwen(tmp, VICTIM_EXPRESSION, VLM2B, PROC2B)
     finally:
         try: os.unlink(tmp)
@@ -455,8 +456,8 @@ async def respond_ep(req: Request):
     if fb and _is_target(fb):          # ground the target with the FINE-TUNED grounding -> frame on it
         try:
             tmp = tempfile.NamedTemporaryFile(suffix=".png", delete=False).name
-            STATE["pil"].save(tmp)
             try:
+                STATE["pil"].save(tmp)
                 bbox, _ = predict_bbox_qwen(tmp, fb, VLM2B, PROC2B)
             finally:
                 try: os.unlink(tmp)

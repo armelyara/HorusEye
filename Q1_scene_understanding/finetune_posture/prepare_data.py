@@ -102,6 +102,26 @@ def main():
     ensure_thermal_for_candidates()
     samples = json.load(open(UNIFIED))["samples"]
 
+    # --- MD5 dedup on the CLEAN source image: drop exact-duplicate photos so the same
+    #     image can never land in both train and val (file_name aliases exist, e.g.
+    #     000021 == COCO_train2014_000000577583). ---
+    import hashlib
+    seen_md5, deduped, dropped = {}, [], []
+    for s in samples:
+        try:
+            h = hashlib.md5(open(img_path(s, "clean"), "rb").read()).hexdigest()
+        except OSError:
+            h = None  # unreadable -> keep (never silently drop on a missing file)
+        if h is not None and h in seen_md5:
+            dropped.append((s["file_name"], seen_md5[h])); continue
+        if h is not None:
+            seen_md5[h] = s["file_name"]
+        deduped.append(s)
+    if dropped:
+        print("MD5 dedup: dropped %d duplicate scene(s): %s"
+              % (len(dropped), ", ".join("%s==%s" % (a, b) for a, b in dropped)))
+    samples = deduped
+
     # --- stratified scene split: group scenes by posture, split each 80/20 ---
     by_posture = defaultdict(list)
     for s in samples:
