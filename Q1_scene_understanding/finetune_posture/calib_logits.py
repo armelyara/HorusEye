@@ -14,7 +14,7 @@ import os, json, csv, torch
 from transformers import Qwen2_5_VLForConditionalGeneration, AutoProcessor, BitsAndBytesConfig
 from qwen_vl_utils import process_vision_info
 
-MODEL = "Qwen/Qwen2.5-VL-3B-Instruct"
+MODEL = "Qwen/Qwen2.5-VL-7B-Instruct"
 DATA_DIR = "/kaggle/input/horuseye-posture-crops"   # <- adjust to your dataset
 POSTURES = ["standing", "sitting", "lying"]
 PROMPT = ("Classify the body posture of the person in this image as "
@@ -24,7 +24,7 @@ MIN_PIXELS, MAX_PIXELS = 128 * 28 * 28, 512 * 28 * 28
 bnb = BitsAndBytesConfig(load_in_4bit=True, bnb_4bit_quant_type="nf4",
                          bnb_4bit_compute_dtype=torch.float16, bnb_4bit_use_double_quant=True)
 model = Qwen2_5_VLForConditionalGeneration.from_pretrained(
-    MODEL, quantization_config=bnb, torch_dtype=torch.float16, device_map="auto").eval()
+    MODEL, quantization_config=bnb, torch_dtype=torch.float16, device_map={"": 0}).eval()
 processor = AutoProcessor.from_pretrained(MODEL, min_pixels=MIN_PIXELS, max_pixels=MAX_PIXELS)
 DEV = next(model.parameters()).device
 

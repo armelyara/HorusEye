@@ -1,5 +1,5 @@
 """
-HorusEye posture fine-tune - QLoRA on Qwen2.5-VL-3B (Kaggle T4). TRAIN + EVAL in ONE run.
+HorusEye posture fine-tune - QLoRA on Qwen2.5-VL-7B (Kaggle T4). TRAIN + EVAL in ONE run.
 
 v2 (corrected recipe). The first run (imbalanced, 3 epochs) HURT the critical case:
 lying recall 0.73 -> 0.55, lying/smoke 0.82 -> 0.45, and over-confidence got worse.
@@ -36,7 +36,7 @@ import transformers
 print("transformers", transformers.__version__)
 
 # ---------------- CONFIG ----------------
-MODEL = "Qwen/Qwen2.5-VL-3B-Instruct"
+MODEL = "Qwen/Qwen2.5-VL-7B-Instruct"
 DATA_DIR = "/kaggle/input/horuseye-posture-crops"   # <- adjust to your dataset
 OUT_DIR = "/kaggle/working/posture_lora_bal"
 POSTURES = ["standing", "sitting", "lying"]
@@ -49,7 +49,7 @@ bnb = BitsAndBytesConfig(load_in_4bit=True, bnb_4bit_quant_type="nf4",
                          bnb_4bit_compute_dtype=torch.float16,
                          bnb_4bit_use_double_quant=True)
 model = Qwen2_5_VLForConditionalGeneration.from_pretrained(
-    MODEL, quantization_config=bnb, torch_dtype=torch.float16, device_map="auto")
+    MODEL, quantization_config=bnb, torch_dtype=torch.float16, device_map={"": 0})
 processor = AutoProcessor.from_pretrained(MODEL, min_pixels=MIN_PIXELS, max_pixels=MAX_PIXELS)
 DEV = next(model.parameters()).device
 
@@ -91,10 +91,10 @@ def _run_eval(m, tag):
     acc = lambda s: sum(x["correct"] for x in s) / len(s) if s else float("nan")
     print(f"\n===== {tag} =====")
     print(f"overall acc {acc(recs):.3f} (n={len(recs)})")
-    for c in ["clean", "fog", "smoke"]:
+    for c in ["clean", "fog", "smoke", "thermal"]:
         print(f"  {c:5s} acc {acc([x for x in recs if x['cond']==c]):.3f}")
     print("  -- lying only, by condition (the critical cell) --")
-    for c in ["clean", "fog", "smoke"]:
+    for c in ["clean", "fog", "smoke", "thermal"]:
         sub = [x for x in recs if x["cond"] == c and x["truth"] == "lying"]
         print(f"     lying/{c:5s} acc {acc(sub):.3f} (n={len(sub)})")
     rr = [x["conf"] for x in recs if x["correct"]]

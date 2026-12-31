@@ -23,16 +23,16 @@ The system is organized as functions **Q1–Q5 + F6**, chained by dialogue. We f
 
 ---
 
-## ⚠️ Naming: repo `RSQ*` folders vs system `Q*` functions
+## ⚠️ Naming: repo `RQ*` folders vs system `Q*` functions
 
 Two different numbering schemes live here — do not confuse them:
 
 | In this repo | Meaning |
 |---|---|
-| `RSQ1_… RSQ4_…` folders | The **four research Sub-questions of the published Q2 paper** (visual grounding, language feedback, health VQA, hallucination). |
+| `RQ1_… RQ4_…` folders | The **four research Sub-questions of the published Q2 paper** (visual grounding, language feedback, health VQA, hallucination). |
 | **Q1, Q2, … Q5, F6** | The **HorusEye system functions** (scene understanding, medical assessment, planning, timing, coordination, safety monitoring). |
 
-The paper's `RSQ1–RSQ4` all belong to the HorusEye function **Q2** (medical/perception brick). The new **Q1** work (scene understanding) is a *separate* function, added in its own folder.
+The paper's `RQ1–RQ4` all belong to the HorusEye function **Q2** (medical/perception brick). The new **Q1** work (scene understanding) is a *separate* function, added in its own folder.
 
 ---
 
@@ -49,14 +49,14 @@ The paper's `RSQ1–RSQ4` all belong to the HorusEye function **Q2** (medical/pe
 
 ---
 
-## Published brick — Q2 (`RSQ1_…`–`RSQ4_…`)
+## Published brick — Q2 (`RQ1_…`–`RQ4_…`)
 
 *Language as Dynamic Attention for Emergency Visual Analysis* — does natural-language feedback act as a dynamic attention mechanism for VLMs under degraded emergency conditions?
 
 - **Benchmark:** RefCOCO-Degraded — 15,244 images (3,811 base × clean/fog/smoke/thermal). See `refcoco_degraded_benchmark/` and `download_refcoco.sh`.
 - **Models:** Gemini 2.0 Flash, Qwen2-VL-2B, BLIP-2, LLaVA-1.6, Kosmos-2.
-- **Key results:** language feedback is **model-dependent** (Gemini +47.3% under thermal via 3-round feedback; Qwen2-VL −5.1% under the same protocol); the **"Thermal Paradox"** (cropping helps RGB, harms thermal); **BLIP-2 hallucinates more under degradation** (H-Score +0.69) → unsafe to deploy.
-- **Folders:** `RSQ1_visual_grounding/`, `RSQ2_language_feedback/`, `RSQ3_health_vqa/`, `RSQ4_hallucination/`, `results/`, `assets/`.
+- **Key results:** language feedback (an **oracle**, generated from the GT box) is **model-dependent** (Gemini +47.3% on thermal **failures**, 0.202→0.298; Qwen2-VL −5.1% on a 20-sample checkpoint); the **"Thermal Paradox"** (cropping helps RGB, harms thermal); **BLIP-2’s hallucination rises under thermal** (H-Score 0.35 → 0.69) while the others fall → unsafe to deploy.
+- **Folders:** `RQ1_visual_grouding/`, `RQ2_language_feedback/`, `RQ3_health_vqa/`, `RQ4_hallucination/`, `results/`, `assets/`.
 
 ---
 
@@ -82,10 +82,10 @@ Full write-up: [`Q1_scene_understanding/FINDINGS.md`](Q1_scene_understanding/FIN
 
 ```
 HorusEye/
-├── RSQ1_visual_grounding/        # Q2 paper — research sub-question 1
-├── RSQ2_language_feedback/       # Q2 paper — research sub-question 2
-├── RSQ3_health_vqa/              # Q2 paper — research sub-question 3
-├── RSQ4_hallucination/           # Q2 paper — research sub-question 4
+├── RQ1_visual_grouding/        # Q2 paper — research sub-question 1
+├── RQ2_language_feedback/       # Q2 paper — research sub-question 2
+├── RQ3_health_vqa/              # Q2 paper — research sub-question 3
+├── RQ4_hallucination/           # Q2 paper — research sub-question 4
 ├── refcoco_degraded_benchmark/  # Q2 dataset builder
 ├── results/                     # Q2 outputs
 ├── assets/                      # slides, poster, figures
@@ -98,6 +98,8 @@ HorusEye/
 │       ├── q1_summary.json
 │       ├── q1_reliability_by_condition_EN.png
 │       └── q1_signed_gap_EN.png
+├── Q3_extraction_plan/        # end-to-end agent loop (graph.py, nodes.py, veto.py)
+├── interface/                 # operator UI (server.py, horus_qwen_server.py, index.html, app.js)
 ├── download_refcoco.sh
 ├── requirements.txt
 └── README.md
@@ -127,52 +129,9 @@ python q1_calibration.py results/q1_all_records.json
 **Degradation methods:**
 - **Fog** — Koschmieder atmospheric scattering model
 - **Smoke** — Perlin noise occlusion with variable opacity
-- **Thermal** — Grayscale conversion with INFERNO colormap + sensor noise
+- **Thermal** — ⚠️ **synthetic**: grayscale conversion (ITU-R 601 luma) + colormap + sensor noise. Carries **no real heat information** — not a substitute for real LWIR (which sees through smoke but saturates in flames).
 
 The dataset is available on [Kaggle](https://www.kaggle.com/datasets/armelyara/refcoco-degraded).
-
----
-
-## Repository Structure
-
-```
-Horus-Eye/
-├── RQ1_visual_grounding/             # Stage 1 & 2: Grounding evaluation
-│   ├── degradation_pipeline.py       # Generate degraded images from RefCOCO
-│   ├── visual_grounding_gemini.py    # Gemini bbox prediction
-│   ├── visual_grouding_Qwen2.py      # Qwen2-VL bbox prediction
-│   ├── visual_grounding_Kosmos-2.py  # Kosmos-2 bbox prediction
-│   ├── evaluate_grounding.py         # IoU computation & analysis
-│   ├── generate_severity_study.py    # Severity curve generation
-│   └── horus_bench.py                # Benchmark runner
-│
-├── RQ2_language_feedback/            # Stage 3: Iterative language feedback
-│   ├── language_feedback_gemini.py   # Gemini feedback loop
-│   └── language_feedback_qwen2.py    # Qwen2-VL feedback loop
-│
-├── RQ3_health_vqa/                   # Stage 4: Health VQA posture classification
-│   ├── build_rq3_person_only.py      # Filter person-only annotations
-│   ├── apply_rq3_annotations.py      # Apply posture annotations
-│   ├── rq3_health_annotations.json   # Ground truth posture labels
-│   ├── health_vqa_blip2.py           # BLIP-2 posture classification
-│   ├── health_vqa_llava/             # LLaVA posture classification
-│   ├── health_vqa_qwen.py            # Qwen2-VL posture classification
-│   └── health_vqa_gemini.py          # Gemini posture classification
-│
-├── RQ4_hallucination/                # Stage 5: Hallucination detection
-│   ├── hallucination_blip2.py        # BLIP-2 hallucination analysis
-│   ├── hallucination_llava.py        # LLaVA hallucination analysis
-│   └── hallucination_gemini_qwen.py  # Gemini & Qwen2-VL analysis
-│
-├── refcoco_degraded_benchmark/       # Dataset annotations & results
-│   ├── annotations/                  # Annotations JSON files
-│   └── results/                      # Experiment result checkpoints
-│
-├── results/                          # Aggregated grounding results
-├── download_refcoco.sh               # RefCOCO download helper
-├── requirements.txt                  # Python dependencies
-└── README.md
-```
 
 ---
 
@@ -224,7 +183,7 @@ datasets/
 ### Step 2: Generate Degraded Images
 
 ```bash
-cd RQ1_visual_grounding
+cd RQ1_visual_grouding
 python degradation_pipeline.py \
     --refcoco_path ../datasets/refcoco \
     --coco_images ../datasets/coco/train2014 \
@@ -296,17 +255,25 @@ python hallucination_gemini_qwen.py
 
 ### RQ2: Language Feedback Recovery (Thermal)
 
-| Model | Before Feedback | After Feedback | Change |
-|-------|----------------|----------------|--------|
-| Gemini | 0.40 | 0.59 | **+47.3%** |
-| Qwen2-VL | 0.21 | 0.20 | **-5.1%** |
+Feedback is applied **only on RQ1 failures** (IoU < 0.5), over 3 rounds of combined feedback. ⚠️ The feedback text is generated **from the ground-truth box** — it is an **oracle** (an upper bound for a real human responder), not an autonomous result.
 
-### RQ4: Hallucination (H-Score, lower = safer)
+| Model | Before | After | Change | n |
+|-------|--------|-------|--------|---|
+| Gemini | 0.202 | 0.298 | **+47.3%** | 1,816 (failures) |
+| Qwen2-VL | — | — | **−5.1%** (20-sample checkpoint only) | 20 |
+
+Over **all** thermal samples (not just failures), Gemini feedback is 0.397 → 0.443 (**+11.5%**).
+
+### RQ4: Hallucination (H-Score, lower = safer; n = 100, clean → thermal)
 
 | Model | Clean | Thermal | Trend |
 |-------|-------|---------|-------|
-| Gemini | 1.2 | 0.8 | ↓ Safer |
-| BLIP-2 | 2.1 | 3.5 | ↑ **Dangerous** |
+| Gemini | 0.44 | −0.05 | ↓ Safer |
+| Qwen2-VL | 0.17 | −0.24 | ↓ Safer |
+| BLIP-2 | 0.35 | 0.69 | ↑ **Dangerous** |
+| LLaVA | 1.69 | 1.40 | ↓ (but highest overall) |
+
+⚠️ H-Score scoring is **not identical across models** (substring matching for BLIP-2/LLaVA vs field-anchored parsing for Gemini/Qwen), so cross-model absolute values are only roughly comparable.
 
 ---
 

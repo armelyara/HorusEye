@@ -298,7 +298,7 @@ def _assess_posture_qwen(image_path, victims, client=None):
         pw, ph = (xmax - xmin) / 1000 * w, (ymax - ymin) / 1000 * h
         crop = rq3.crop_image(img, [px, py, pw, ph])     # verbatim research crop
         raw = rq3.ask_posture_qwen(crop, method="full")  # verbatim research VQA
-        posture = rq3.parse_posture(raw)                 # verbatim research parser
+        posture = rq3.parse_posture(raw).lower()         # research parser returns UPPERCASE
         posture = posture if posture in POSTURES else "unknown"
         results.append({**v, "posture": posture, "posture_confidence": None})
     return results

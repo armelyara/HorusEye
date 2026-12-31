@@ -49,7 +49,7 @@ STATE = {"image": None, "scene": None, "victims": None, "counts": None, "feedbac
 
 # --- Qwen backend: a GPU inference server (horus_qwen_server.py on Kaggle) exposed
 # via cloudflared. Paste its printed URL here each Kaggle session (it changes). ---
-QWEN_URL = "https://stores-world-brook-visitors.trycloudflare.com"
+QWEN_URL = os.environ.get("QWEN_URL", "").strip()
 
 
 def _image_b64(path):
@@ -79,12 +79,20 @@ def _is_target(fb):
     return any(w in t for w in _TARGET_WORDS)
 
 
+_ALLOWED_IMG_EXT = (".jpg", ".jpeg", ".png", ".webp")
+
+
 def _resolve(image_path):
-    """A browser-sent path is relative to the Horus_dev root."""
+    """Resolve a browser-sent path safely inside ROOT (reject absolute paths and `..` escapes)."""
     if not image_path:
         image_path = "emerg.jpg"
-    p = image_path if os.path.isabs(image_path) else os.path.join(ROOT, image_path)
-    return os.path.normpath(p)
+    if os.path.isabs(image_path):
+        raise ValueError("absolute paths are not allowed")
+    p = os.path.realpath(os.path.join(ROOT, image_path))
+    root = os.path.realpath(ROOT)
+    if os.path.commonpath([p, root]) != root:
+        raise ValueError("path escapes project root")
+    return p
 
 
 def _veto_block(scene, victims):
@@ -123,7 +131,13 @@ def appjs():
 
 @app.get("/frame")
 def frame(path: str = "emerg.jpg"):
-    return FileResponse(_resolve(path))
+    try:
+        p = _resolve(path)
+    except ValueError:
+        return JSONResponse({"error": "invalid path"}, status_code=403)
+    if os.path.splitext(p)[1].lower() not in _ALLOWED_IMG_EXT:
+        return JSONResponse({"error": "not an image"}, status_code=403)
+    return FileResponse(p)
 
 
 @app.post("/perceive")
@@ -131,7 +145,10 @@ async def perceive(req: Request):
     body = await req.json()
     model = (body.get("model") or "gemini").lower()
     STATE["model"] = model
-    image_path = _resolve(body.get("image_path"))
+    try:
+        image_path = _resolve(body.get("image_path"))
+    except ValueError:
+        return JSONResponse({"error": "invalid path"}, status_code=403)
     if not os.path.exists(image_path):
         return JSONResponse({"error": f"image not found: {image_path}"}, status_code=404)
     if model == "qwen":

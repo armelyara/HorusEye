@@ -2,22 +2,32 @@
 HorusEye posture fine-tune - data preparation.
 
 Builds single-person posture crops from posture_dataset_unified.json across
-clean/fog/smoke, so a VLM is trained to read posture THROUGH the veil.
+clean/fog/smoke/THERMAL, so a VLM is trained to read posture THROUGH the veil AND
+through thermal (the drone's real imagery).
 
 Key choices:
-- Crop each person by GT bbox (cropped > full, per RQ3) -> 1 image = 1 label.
-- All 3 conditions (clean/fog/smoke) -> 220 scenes x 3 = 660 examples.
+- EXPANDED crop around the GT bbox (PAD margin) -> keeps the person's context.
+  (RQ3 found tight-crop > full on CLEAN, but the 7B measurement showed the opposite
+  under THERMAL: tight crop 54% << full 74%, because a tight thermal crop is an
+  unreadable heat blob. An expanded crop keeps one unambiguous person AND context.)
+- All 4 conditions (clean/fog/smoke/thermal) -> 220 scenes x 4 = 880 examples.
 - Split by SCENE (not by crop) and STRATIFIED by posture, so val scenes are
   unseen and every posture is represented in val -> honest generalization.
+
+Thermal images: the rq3_original_50 source already has thermal_0.5 in the
+benchmark; the lying_candidates source only had clean/fog/smoke, so we generate
+its thermal here with the SAME DegradationPipeline.add_thermal used for the
+benchmark (verbatim, no reinvention).
 
 Outputs (under finetune_posture/):
   crops/train/*.png, crops/val/*.png
   train.jsonl, val.jsonl   (records: {image, posture, condition, source})
 
-Run from anywhere; paths are resolved relative to the repo root.
+Run locally (no GPU needed), then upload crops+manifests as a Kaggle dataset.
 """
 
 import os
+import sys
 import json
 import random
 from collections import Counter, defaultdict
@@ -27,18 +37,60 @@ from PIL import Image
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))   # Horus_dev
 UNIFIED = os.path.join(ROOT, "outputs/posture_dataset/posture_dataset_unified.json")
+POSTURE_DEG = os.path.join(ROOT, "outputs/posture_dataset/posture_degraded")
 CROPS = os.path.join(HERE, "crops")
 VAL_FRACTION = 0.2
 SEED = 42
-CONDITIONS = ["clean", "fog", "smoke"]
+CONDITIONS = ["clean", "fog", "smoke", "thermal"]
+PAD = 0.15  # expanded-crop margin: each side grows by PAD * bbox size
+
+
+def ensure_thermal_for_candidates():
+    """Generate posture_degraded/thermal/ for the lying_candidates source, from its
+    clean images, using the benchmark's own add_thermal (severity 0.5)."""
+    src = os.path.join(POSTURE_DEG, "clean")
+    dst = os.path.join(POSTURE_DEG, "thermal")
+    if not os.path.isdir(src):
+        print(f"(no {src}; skipping thermal generation)")
+        return
+    os.makedirs(dst, exist_ok=True)
+    try:
+        import cv2
+        sys.path.insert(0, os.path.join(ROOT, "RQ1_visual_grouding"))
+        from degradation_pipeline import DegradationPipeline
+    except Exception as e:
+        print(f"!! cannot import DegradationPipeline/cv2 ({e}). Generate thermal manually.")
+        return
+    deg = DegradationPipeline(severity=0.5)
+    made = 0
+    for fn in sorted(os.listdir(src)):
+        out = os.path.join(dst, fn)
+        if os.path.exists(out):
+            continue
+        img = cv2.imread(os.path.join(src, fn))
+        if img is None:
+            continue
+        cv2.imwrite(out, deg.add_thermal(img))
+        made += 1
+    print(f"thermal generated for lying_candidates: {made} (dir: {dst})")
 
 
 def img_path(sample, cond):
     """Route a sample+condition to its degraded image on disk."""
     if sample["source"] == "rq3_original_50":
-        sub = {"clean": "clean", "fog": "fog_0.5", "smoke": "smoke_0.5"}[cond]
+        sub = {"clean": "clean", "fog": "fog_0.5", "smoke": "smoke_0.5",
+               "thermal": "thermal_0.5"}[cond]
         return os.path.join(ROOT, "refcoco_degraded_benchmark/images", sub, sample["file_name"])
-    return os.path.join(ROOT, "outputs/posture_dataset/posture_degraded", cond, sample["file_name"])
+    return os.path.join(POSTURE_DEG, cond, sample["file_name"])
+
+
+def expanded_box(x, y, w, h, W, H):
+    """Grow [x,y,w,h] by PAD on each side, clamped to the image."""
+    cx, cy = x + w / 2.0, y + h / 2.0
+    w2, h2 = w * (1 + 2 * PAD), h * (1 + 2 * PAD)
+    left = max(0, int(cx - w2 / 2)); top = max(0, int(cy - h2 / 2))
+    right = min(W, int(cx + w2 / 2)); bottom = min(H, int(cy + h2 / 2))
+    return left, top, right, bottom
 
 
 def stem(file_name):
@@ -47,6 +99,7 @@ def stem(file_name):
 
 def main():
     random.seed(SEED)
+    ensure_thermal_for_candidates()
     samples = json.load(open(UNIFIED))["samples"]
 
     # --- stratified scene split: group scenes by posture, split each 80/20 ---
@@ -60,7 +113,6 @@ def main():
         for s in group[:n_val]:
             val_scenes.add(s["file_name"])
 
-    # --- make crops + manifests ---
     for split in ("train", "val"):
         os.makedirs(os.path.join(CROPS, split), exist_ok=True)
     records = {"train": [], "val": []}
@@ -77,8 +129,7 @@ def main():
                 continue
             img = Image.open(p).convert("RGB")
             W, H = img.size
-            left, top = max(0, int(x)), max(0, int(y))
-            right, bottom = min(W, int(x + w)), min(H, int(y + h))
+            left, top, right, bottom = expanded_box(x, y, w, h, W, H)
             if right <= left or bottom <= top:
                 continue
             crop = img.crop((left, top, right, bottom))
@@ -93,13 +144,12 @@ def main():
             for r in records[split]:
                 f.write(json.dumps(r) + "\n")
 
-    # --- report ---
     print(f"missing images: {missing}")
     for split in ("train", "val"):
         recs = records[split]
         dist = Counter(r["posture"] for r in recs)
-        scenes = len({r["image"].split("_")[0] for r in recs})
-        print(f"{split}: {len(recs)} crops | postures {dict(dist)}")
+        by_cond = Counter(r["condition"] for r in recs)
+        print(f"{split}: {len(recs)} crops | postures {dict(dist)} | conds {dict(by_cond)}")
     print(f"val scenes held out: {len(val_scenes)} / {len(samples)}")
     print(f"crops in: {CROPS}")
     print("manifests: train.jsonl, val.jsonl")

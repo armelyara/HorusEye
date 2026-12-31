@@ -37,7 +37,7 @@ except ImportError:
 DATASET_PATH = '/content/refcoco_degraded_benchmark'
 
 # API Key - Set your Google API key
-os.environ['GOOGLE_API_KEY'] = '[GCP_API_KEY]'
+GOOGLE_API_KEY = os.environ.get("GOOGLE_API_KEY")
 
 # Evaluation settings
 NUM_SAMPLES = None  # None = all (3,811), or set number like 100 for testing
@@ -104,6 +104,8 @@ def extract_bbox_normalized(text, img_w, img_h):
 
 class GeminiEvaluator:
     def __init__(self):
+        if not GOOGLE_API_KEY:
+            raise ValueError("Set the GOOGLE_API_KEY environment variable")
         self.client = genai.Client(api_key=GOOGLE_API_KEY)
         self.model_name = 'gemini-2.0-flash'
         self.request_delay = 4.0

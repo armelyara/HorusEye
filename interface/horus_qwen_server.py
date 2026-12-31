@@ -13,7 +13,7 @@ A public URL is printed via cloudflared (trycloudflare, no account needed).
 Paste into a Kaggle GPU cell, set ADAPTER_PATH, run. Copy the printed PUBLIC URL
 into interface/server.py (QWEN_URL).
 """
-import os, re, gc, io, json, base64, time, threading, subprocess, stat, urllib.request
+import os, re, gc, io, json, base64, time, threading, subprocess, stat, tempfile, urllib.request
 import torch
 from PIL import Image
 
@@ -364,7 +364,7 @@ def perceive(pil):
     scene = parse_response(qwen_predict(pil)) or {"label": "unknown", "confidence": 0.0}
     # grounding (adapter ON) + posture (adapter OFF) -- 2B
     model, processor = VLM2B, PROC2B
-    tmp = "/kaggle/working/_frame.png"; pil.save(tmp)
+    tmp = tempfile.NamedTemporaryFile(suffix=".png", delete=False).name; pil.save(tmp)
     bbox, _ = predict_bbox_qwen(tmp, VICTIM_EXPRESSION, VLM2B, PROC2B)
     victims, postures = [], []
     if bbox:
@@ -389,7 +389,20 @@ from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 
 app = FastAPI(title="HorusEye-Qwen")
-app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+_ALLOWED_ORIGINS = [o.strip() for o in os.environ.get(
+    "HORUS_ALLOWED_ORIGINS", "http://localhost:8000,http://127.0.0.1:8000").split(",") if o.strip()]
+app.add_middleware(CORSMiddleware, allow_origins=_ALLOWED_ORIGINS, allow_methods=["*"], allow_headers=["*"])
+
+# Optional bearer-token auth: set HORUS_API_TOKEN to require it on every route except /health.
+HORUS_API_TOKEN = os.environ.get("HORUS_API_TOKEN", "").strip()
+
+
+@app.middleware("http")
+async def _require_token(request, call_next):
+    if HORUS_API_TOKEN and request.url.path != "/health":
+        if request.headers.get("Authorization", "") != f"Bearer {HORUS_API_TOKEN}":
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+    return await call_next(request)
 STATE = {"pil": None, "scene": None, "counts": None, "victims": None, "postures": [], "feedback": []}
 
 _TARGET_WORDS = ("focus", "concentre", "cible", "vise", "regarde", "zoom", "victime", "celui",
@@ -437,7 +450,7 @@ async def respond_ep(req: Request):
     data = _payload(STATE["scene"], STATE["counts"], STATE["victims"], plan)
     if fb and _is_target(fb):          # ground the target with the FINE-TUNED grounding -> frame on it
         try:
-            tmp = "/kaggle/working/_focus.png"
+            tmp = tempfile.NamedTemporaryFile(suffix=".png", delete=False).name
             STATE["pil"].save(tmp)
             bbox, _ = predict_bbox_qwen(tmp, fb, VLM2B, PROC2B)
             if bbox:
@@ -454,7 +467,7 @@ async def transcribe_ep(audio: UploadFile = File(...)):
     if WHISPER is None:
         return JSONResponse({"error": "whisper not loaded"}, status_code=200)
     raw = await audio.read()
-    p = "/kaggle/working/_voice_in"
+    p = tempfile.NamedTemporaryFile(suffix=".wav", delete=False).name
     with open(p, "wb") as fh:
         fh.write(raw)
     segments, _info = WHISPER.transcribe(p, language="fr")
@@ -464,40 +477,42 @@ async def transcribe_ep(audio: UploadFile = File(...)):
 # ===== serve + public tunnel (cloudflared, no account) =====
 import nest_asyncio, uvicorn
 nest_asyncio.apply()
-threading.Thread(target=lambda: uvicorn.run(app, host="0.0.0.0", port=PORT, log_level="warning"),
+threading.Thread(target=lambda: uvicorn.run(app, host=("0.0.0.0" if (os.environ.get("ENABLE_TUNNEL") == "1" and HORUS_API_TOKEN) else "127.0.0.1"), port=PORT, log_level="warning"),
                  daemon=True).start()
 time.sleep(3)
 
-CF = "/kaggle/working/cloudflared"
-if not os.path.exists(CF):
-    urllib.request.urlretrieve(
-        "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64", CF)
-    os.chmod(CF, 0o755)
-proc = subprocess.Popen([CF, "tunnel", "--url", "http://localhost:%d" % PORT],
-                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
+# SECURITY: public tunnel OFF by default. Starts only with ENABLE_TUNNEL=1 AND HORUS_API_TOKEN set,
+# so a public URL is never served without authentication.
 PUBLIC_URL = None
+if os.environ.get("ENABLE_TUNNEL") == "1" and HORUS_API_TOKEN:
+    CF = "/kaggle/working/cloudflared"
+    if not os.path.exists(CF):
+        urllib.request.urlretrieve(
+            "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64", CF)
+        os.chmod(CF, 0o755)
+    proc = subprocess.Popen([CF, "tunnel", "--url", "http://localhost:%d" % PORT],
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
 
+    def _drain():
+        # Keep reading cloudflared's output forever so its pipe never fills and the tunnel stays alive.
+        global PUBLIC_URL
+        for line in proc.stdout:
+            m = re.search(r"https://[-\w.]+\.trycloudflare\.com", line)
+            if m and not PUBLIC_URL:
+                PUBLIC_URL = m.group(0)
+                print("\n\n================ PUBLIC URL (copie-la dans server.py -> QWEN_URL) ================")
+                print(PUBLIC_URL)
+                print("====================================================================================")
 
-def _drain():
-    # Keep reading cloudflared's output forever, so its pipe never fills and the
-    # tunnel stays alive (the previous version broke out and the tunnel died).
-    global PUBLIC_URL
-    for line in proc.stdout:
-        m = re.search(r"https://[-\w.]+\.trycloudflare\.com", line)
-        if m and not PUBLIC_URL:
-            PUBLIC_URL = m.group(0)
-            print("\n\n================ PUBLIC URL (copie-la dans server.py -> QWEN_URL) ================")
-            print(PUBLIC_URL)
-            print("====================================================================================")
-
-
-threading.Thread(target=_drain, daemon=True).start()
-for _ in range(90):
-    if PUBLIC_URL:
-        break
-    time.sleep(1)
-if not PUBLIC_URL:
-    print("tunnel: pas d'URL après 90 s — interromps et relance la cellule.")
+    threading.Thread(target=_drain, daemon=True).start()
+    for _ in range(90):
+        if PUBLIC_URL:
+            break
+        time.sleep(1)
+    if not PUBLIC_URL:
+        print("tunnel: pas d'URL après 90 s — interromps et relance la cellule.")
+else:
+    print("Tunnel OFF (set ENABLE_TUNNEL=1 + HORUS_API_TOKEN to expose publicly). Serving on 127.0.0.1:%d" % PORT)
 
 # Keep the Kaggle kernel alive so the server + tunnel stay up. The cell stays
 # "running"; interrupt it (stop) when you are done with the demo.

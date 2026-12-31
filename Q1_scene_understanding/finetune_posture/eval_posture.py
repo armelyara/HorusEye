@@ -1,7 +1,7 @@
 """
 HorusEye posture fine-tune - EVAL (Kaggle T4).
 
-Compares ZERO-SHOT (base Qwen2.5-VL-3B) vs the QLoRA FINE-TUNED adapter on the
+Compares ZERO-SHOT (base Qwen2.5-VL-7B) vs the QLoRA FINE-TUNED adapter on the
 held-out val scenes (clean/fog/smoke), with REAL confidence read from the model.
 
 For each crop we score the three candidate words (standing/sitting/lying) by
@@ -20,7 +20,7 @@ from transformers import Qwen2_5_VLForConditionalGeneration, AutoProcessor, Bits
 from peft import PeftModel
 from qwen_vl_utils import process_vision_info
 
-MODEL   = "Qwen/Qwen2.5-VL-3B-Instruct"
+MODEL   = "Qwen/Qwen2.5-VL-7B-Instruct"
 DATA_DIR = "/kaggle/input/horuseye-posture-crops"   # <- same as training
 ADAPTER = "/kaggle/working/posture_lora"            # <- the trained adapter
 VAL     = os.path.join(DATA_DIR, "val.jsonl")
@@ -34,7 +34,7 @@ bnb = BitsAndBytesConfig(load_in_4bit=True, bnb_4bit_quant_type="nf4",
                          bnb_4bit_use_double_quant=True)
 print("loading base model (4-bit)...")
 model = Qwen2_5_VLForConditionalGeneration.from_pretrained(
-    MODEL, quantization_config=bnb, torch_dtype=torch.float16, device_map="auto")
+    MODEL, quantization_config=bnb, torch_dtype=torch.float16, device_map={"": 0})
 model.eval()
 processor = AutoProcessor.from_pretrained(MODEL, min_pixels=MIN_PIXELS, max_pixels=MAX_PIXELS)
 
@@ -80,12 +80,12 @@ def run(m, tag):
     def acc(sub): return sum(x["correct"] for x in sub)/len(sub) if sub else float("nan")
     print(f"\n===== {tag} =====")
     print(f"overall acc: {acc(recs):.3f}  (n={len(recs)})")
-    for c in ["clean", "fog", "smoke"]:
+    for c in ["clean", "fog", "smoke", "thermal"]:
         sub = [x for x in recs if x["cond"] == c]
         mc = sum(x["conf"] for x in sub)/len(sub)
         print(f"  {c:5s}  acc {acc(sub):.3f}  mean_conf {mc:.3f}")
     print("  -- lying only, by condition (the critical cell) --")
-    for c in ["clean", "fog", "smoke"]:
+    for c in ["clean", "fog", "smoke", "thermal"]:
         sub = [x for x in recs if x["cond"] == c and x["truth"] == "lying"]
         if sub:
             mc = sum(x["conf"] for x in sub)/len(sub)

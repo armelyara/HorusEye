@@ -1,59 +1,30 @@
-# Python
-__pycache__/
-*.py[cod]
-*$py.class
-*.so
-.Python
+# ============================================================
+# HorusEye — Git tracks ONLY source code + the root README.
+# Everything else stays LOCAL: datasets, results (JSON/CSV),
+# images, zips, notebooks, model weights/adapters, docs
+# (PROTOCOLE.md, CLAUDE.md, model-card READMEs, ...).
+# Whitelist model: ignore everything, then re-include code.
+# ============================================================
 
-# Virtual environments
-.venv/
-.venv311/
-venv/
-ENV/
-env/
+# 1) Ignore everything by default
+*
 
-# Dataset directories
-rq1_datasets/
-rq1_dataset/
-datasets/
-rq1_dataset/refcoco/refer/
-# Large files
-*.zip
-*.tar.gz
-*.h5
-*.pkl
-*.pth
+# 2) ...but still descend into sub-directories so the
+#    whitelisted files inside them stay reachable
+!*/
 
-# Model weights / training checkpoints (local only, >100 MB GitHub limit)
-*.safetensors
-*.pt
-*.bin
-**/checkpoint-*/
+# 3) Source code, anywhere in the tree
+!*.py
+!*.js
+!*.html
+!*.css
+!*.sh
 
-# IDE
-.vscode/
-.idea/
-*.swp
-*.swo
-*~
+# 4) Root-level files the repo needs (root only)
+!/README.md
+!/requirements.txt
+!/LICENSE
+!/.gitignore
 
-# OS
-.DS_Store
-Thumbs.db
-
-# Test outputs
-degradation_test_results.png
-*.png
-*.jpg
-*.jpeg
-
-# Allow assets/ images for README
-!assets/
-!assets/**
-
-# Backup files
-*.bak
-*.backup
-
-# Claude sessions (local only, never on GitHub)
-CLAUDE.md
+# 5) Extensionless source file (a Python script with no .py suffix)
+!/RQ3_health_vqa/health_vqa_llava
