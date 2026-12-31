@@ -13,7 +13,7 @@ A public URL is printed via cloudflared (trycloudflare, no account needed).
 Paste into a Kaggle GPU cell, set ADAPTER_PATH, run. Copy the printed PUBLIC URL
 into interface/server.py (QWEN_URL).
 """
-import os, re, gc, io, json, base64, time, threading, subprocess, stat, tempfile, urllib.request
+import os, re, gc, io, json, base64, time, threading, subprocess, stat, tempfile, hmac, urllib.request
 import torch
 from PIL import Image
 
@@ -365,7 +365,11 @@ def perceive(pil):
     # grounding (adapter ON) + posture (adapter OFF) -- 2B
     model, processor = VLM2B, PROC2B
     tmp = tempfile.NamedTemporaryFile(suffix=".png", delete=False).name; pil.save(tmp)
-    bbox, _ = predict_bbox_qwen(tmp, VICTIM_EXPRESSION, VLM2B, PROC2B)
+    try:
+        bbox, _ = predict_bbox_qwen(tmp, VICTIM_EXPRESSION, VLM2B, PROC2B)
+    finally:
+        try: os.unlink(tmp)
+        except OSError: pass
     victims, postures = [], []
     if bbox:
         x, y, w, h = bbox
@@ -400,7 +404,7 @@ HORUS_API_TOKEN = os.environ.get("HORUS_API_TOKEN", "").strip()
 @app.middleware("http")
 async def _require_token(request, call_next):
     if HORUS_API_TOKEN and request.url.path != "/health":
-        if request.headers.get("Authorization", "") != f"Bearer {HORUS_API_TOKEN}":
+        if not hmac.compare_digest(request.headers.get("Authorization", ""), f"Bearer {HORUS_API_TOKEN}"):
             return JSONResponse({"error": "unauthorized"}, status_code=401)
     return await call_next(request)
 STATE = {"pil": None, "scene": None, "counts": None, "victims": None, "postures": [], "feedback": []}
@@ -452,7 +456,11 @@ async def respond_ep(req: Request):
         try:
             tmp = tempfile.NamedTemporaryFile(suffix=".png", delete=False).name
             STATE["pil"].save(tmp)
-            bbox, _ = predict_bbox_qwen(tmp, fb, VLM2B, PROC2B)
+            try:
+                bbox, _ = predict_bbox_qwen(tmp, fb, VLM2B, PROC2B)
+            finally:
+                try: os.unlink(tmp)
+                except OSError: pass
             if bbox:
                 x, y, w, h = bbox
                 W, H = STATE["pil"].size
@@ -468,11 +476,15 @@ async def transcribe_ep(audio: UploadFile = File(...)):
         return JSONResponse({"error": "whisper not loaded"}, status_code=200)
     raw = await audio.read()
     p = tempfile.NamedTemporaryFile(suffix=".wav", delete=False).name
-    with open(p, "wb") as fh:
-        fh.write(raw)
-    segments, _info = WHISPER.transcribe(p, language="fr")
-    text = "".join(seg.text for seg in segments).strip()
-    return {"text": text}
+    try:
+        with open(p, "wb") as fh:
+            fh.write(raw)
+        segments, _info = WHISPER.transcribe(p, language="fr")
+        text = "".join(seg.text for seg in segments).strip()
+        return {"text": text}
+    finally:
+        try: os.unlink(p)
+        except OSError: pass
 
 # ===== serve + public tunnel (cloudflared, no account) =====
 import nest_asyncio, uvicorn

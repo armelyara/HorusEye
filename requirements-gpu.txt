@@ -1,0 +1,11 @@
+# GPU / model inference (Kaggle T4, Jetson, local GPU). Install on top of requirements.txt.
+# google-genai = Gemini API client (comparator / Q3 loop backend), CPU but grouped here as a model backend.
+torch
+transformers
+peft
+qwen-vl-utils
+faster-whisper   # Whisper transcription (interface/horus_qwen_server.py)
+google-genai
+accelerate
+bitsandbytes
+safetensors

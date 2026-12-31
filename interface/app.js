@@ -8,19 +8,12 @@ const vstate = $("vstate"), cstate = $("cstate"), statustx = $("statustx");
 
 let MODEL = "gemini";
 const FRAME = "emerg.jpg";    // the current frame fed to HorusEye (Horus_dev-relative)
-let QWEN_URL = "";            // filled from /config; if the server is healthy, the mic uses Whisper (better French)
-let WHISPER_OK = false;       // true only when the Qwen GPU server actually answers /health
+let WHISPER_OK = false;       // true when the bridge reports Whisper available (proxied via /transcribe)
 
-// Discover the Qwen GPU server and CHECK it is reachable, so the mic only uses
-// Whisper when it really works and otherwise falls back to browser recognition.
-fetch("/config").then((r) => r.json()).then(async (c) => {
-  QWEN_URL = c.qwen_url || "";
-  if (!QWEN_URL) return;
-  try {
-    const h = await fetch(QWEN_URL.replace(/\/$/, "") + "/health", { signal: AbortSignal.timeout(4000) });
-    const j = await h.json();
-    WHISPER_OK = !!(j && j.ok);
-  } catch (e) { WHISPER_OK = false; }
+// Ask the local bridge whether Whisper is available. The browser never talks to
+// the GPU server directly; /transcribe is proxied by server.py.
+fetch("/config").then((r) => r.json()).then((c) => {
+  WHISPER_OK = !!(c && c.whisper_enabled);
 }).catch(() => {});
 
 // ---- clocks ----
@@ -171,7 +164,7 @@ async function startWhisper() {
     const blob = new Blob(chunks, { type: "audio/webm" });
     const fd = new FormData(); fd.append("audio", blob, "a.webm");
     try {
-      const r = await fetch(QWEN_URL.replace(/\/$/, "") + "/transcribe", { method: "POST", body: fd });
+      const r = await fetch("/transcribe", { method: "POST", body: fd });
       const j = await r.json();
       vstate.textContent = "· en veille ·";
       if (j.text && j.text.trim()) respond(j.text.trim());

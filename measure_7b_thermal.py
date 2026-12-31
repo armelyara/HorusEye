@@ -1,3 +1,10 @@
+# ============================================================
+# DEPRECATED (2026-12-31): do NOT reuse as-is.
+# Superseded by the Phase-1 bench (bench_phase1_lwir.py, to come).
+# This file defaults to QUICK=True/N=10, uses device_map="auto"
+# (4-bit CPU-offload risk), and runs on SYNTHETIC thermal (MAGMA),
+# not real LWIR. Kept for reference only.
+# ============================================================
 """
 Baseline measurement of Qwen2.5-VL-7B UNDER THERMAL on the three victim bricks.
 

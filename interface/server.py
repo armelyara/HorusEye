@@ -31,8 +31,9 @@ import sys
 import base64
 import json
 import urllib.request
+import uuid
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, UploadFile, File
 from fastapi.responses import JSONResponse, FileResponse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -59,8 +60,11 @@ def _image_b64(path):
 
 def _qwen_post(endpoint, payload):
     data = json.dumps(payload).encode()
-    req = urllib.request.Request(QWEN_URL.rstrip("/") + endpoint, data=data,
-                                 headers={"Content-Type": "application/json"})
+    headers = {"Content-Type": "application/json"}
+    _tok = os.environ.get("HORUS_API_TOKEN", "").strip()
+    if _tok:
+        headers["Authorization"] = "Bearer " + _tok
+    req = urllib.request.Request(QWEN_URL.rstrip("/") + endpoint, data=data, headers=headers)
     with urllib.request.urlopen(req, timeout=180) as r:
         return json.loads(r.read().decode())
 
@@ -120,8 +124,30 @@ def index():
 
 @app.get("/config")
 def config():
-    # the browser uses this to find the Qwen GPU server for Whisper transcription
-    return {"qwen_url": QWEN_URL}
+    # the browser never talks to the Qwen server directly; transcription is proxied via /transcribe
+    return {"whisper_enabled": bool(QWEN_URL)}
+
+
+@app.post("/transcribe")
+async def transcribe(audio: UploadFile = File(...)):
+    # Proxy audio to the Qwen GPU server's /transcribe, keeping its URL + token server-side.
+    if not QWEN_URL:
+        return JSONResponse({"error": "whisper disabled"}, status_code=200)
+    raw = await audio.read()
+    boundary = "----horus" + uuid.uuid4().hex
+    filename = audio.filename or "audio.webm"
+    ctype = audio.content_type or "application/octet-stream"
+    body = (("--%s\r\n" % boundary).encode()
+            + ('Content-Disposition: form-data; name="audio"; filename="%s"\r\n' % filename).encode()
+            + ("Content-Type: %s\r\n\r\n" % ctype).encode()
+            + raw + ("\r\n--%s--\r\n" % boundary).encode())
+    headers = {"Content-Type": "multipart/form-data; boundary=%s" % boundary}
+    _tok = os.environ.get("HORUS_API_TOKEN", "").strip()
+    if _tok:
+        headers["Authorization"] = "Bearer " + _tok
+    req = urllib.request.Request(QWEN_URL.rstrip("/") + "/transcribe", data=body, headers=headers)
+    with urllib.request.urlopen(req, timeout=180) as r:
+        return JSONResponse(json.loads(r.read().decode()))
 
 
 @app.get("/app.js")
@@ -137,6 +163,8 @@ def frame(path: str = "emerg.jpg"):
         return JSONResponse({"error": "invalid path"}, status_code=403)
     if os.path.splitext(p)[1].lower() not in _ALLOWED_IMG_EXT:
         return JSONResponse({"error": "not an image"}, status_code=403)
+    if not os.path.isfile(p):
+        return JSONResponse({"error": "not found"}, status_code=404)
     return FileResponse(p)
 
 

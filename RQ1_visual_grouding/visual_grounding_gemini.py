@@ -135,7 +135,7 @@ class GeminiEvaluator:
                 contents=[prompt, img]
             )
 
-            bbox = extract_bbox(response.text, img_w, img_h)
+            bbox = extract_bbox_normalized(response.text, img_w, img_h)
 
             return {
                 'bbox': bbox,

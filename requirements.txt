@@ -1,6 +1,11 @@
+# Core / CPU — run the FastAPI bridge, degradation pipeline, calibration analysis.
+# GPU model inference: see requirements-gpu.txt
 numpy>=1.21.0
 opencv-python>=4.5.0
 Pillow>=8.0.0
 imgaug>=0.4.0
 matplotlib>=3.4.0
 pycocotools>=2.0.0
+fastapi
+uvicorn
+scikit-image

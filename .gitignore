@@ -22,7 +22,7 @@
 
 # 4) Root-level files the repo needs (root only)
 !/README.md
-!/requirements.txt
+!/requirements*.txt
 !/LICENSE
 !/.gitignore
 
